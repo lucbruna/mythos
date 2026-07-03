@@ -1,0 +1,13 @@
+{
+  "name": "documentation",
+  "description": "Geracao de documentacao de codigo",
+  "version": "1.0.0",
+  "instructions": [
+    "Documente APIs pubicas com descricao, parametros, retorno e exemplos.",
+    "Mantenha a documentacao concisa e em portugues.",
+    "Inclua exemplos de uso para funcoes complexas."
+  ],
+  "tools": [],
+  "system_prompt_additions": [],
+  "dependencies": []
+}

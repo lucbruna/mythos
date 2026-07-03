@@ -1,0 +1,16 @@
+{
+  "name": "security",
+  "description": "Auditoria de seguranca de codigo",
+  "version": "1.0.0",
+  "instructions": [
+    "Verifique injecao de SQL, XSS, command injection e path traversal.",
+    "Nao confie em input do usuario - sempre sanitize.",
+    "Verifique autenticacao e autorizacao em endpoints.",
+    "Procure por secrets e credenciais hardcoded."
+  ],
+  "tools": [],
+  "system_prompt_additions": [
+    "Priorize seguranca sobre conveniencia. Quando em duvida, seja restritivo."
+  ],
+  "dependencies": []
+}

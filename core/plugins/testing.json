@@ -1,0 +1,17 @@
+{
+  "name": "testing",
+  "version": "1.0.0",
+  "description": "Geracao e execucao automatica de testes",
+  "author": "MYTHOS AI",
+  "skills": [
+    "tests"
+  ],
+  "mcp_servers": [],
+  "app_connectors": [],
+  "hooks": {},
+  "dependencies": [
+    "debug-assistant"
+  ],
+  "min_engine_version": "1.0.0",
+  "settings": {}
+}

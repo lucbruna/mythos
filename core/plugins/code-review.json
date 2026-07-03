@@ -1,0 +1,16 @@
+{
+  "name": "code-review",
+  "version": "1.0.0",
+  "description": "Revisao automatica de codigo com analise de seguranca e boas praticas",
+  "author": "MYTHOS AI",
+  "skills": [
+    "code-review",
+    "security"
+  ],
+  "mcp_servers": [],
+  "app_connectors": [],
+  "hooks": {},
+  "dependencies": [],
+  "min_engine_version": "1.0.0",
+  "settings": {}
+}

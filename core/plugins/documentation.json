@@ -1,0 +1,15 @@
+{
+  "name": "documentation",
+  "version": "1.0.0",
+  "description": "Documentacao automatica de codigo com exemplos",
+  "author": "MYTHOS AI",
+  "skills": [
+    "documentation"
+  ],
+  "mcp_servers": [],
+  "app_connectors": [],
+  "hooks": {},
+  "dependencies": [],
+  "min_engine_version": "1.0.0",
+  "settings": {}
+}

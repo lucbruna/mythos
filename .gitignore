@@ -1,0 +1,70 @@
+# Models (large binary files)
+models/*.gguf
+models/.cache/
+
+# Virtual environment
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Environment
+.env
+.env.local
+
+# Data directories
+data/uploads/
+data/photos/
+data/security/
+data/index/
+data/evolution_backups/
+
+# Workspace output
+workspace/output/
+workspace/clones/
+
+# Logs
+logs/
+*.log
+*.txt
+!requirements.txt
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+Thumbs.db
+.DS_Store
+Desktop.ini
+
+# Compiled
+*.obj
+*.exe
+*.dll
+*.so
+*.dylib
+*.bat
+!start.bat
+!setup.bat
+
+# Node
+node_modules/
+
+# Test artifacts
+.test_cache/
+.pytest_cache/
+
+# Cloned research repos (massive - exclude from git, keep on Hugging Face)
+clones/
+asian_ai/
+global_ai/
+western_ai/
+
+# Keep directory structure for cloned repos (empty dirs)
+!asian_ai/.gitkeep
+!global_ai/.gitkeep
+!clones/.gitkeep
+!western_ai/.gitkeep

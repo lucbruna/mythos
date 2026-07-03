@@ -1,0 +1,15 @@
+{
+  "name": "debug",
+  "description": "Debug assistido por IA",
+  "version": "1.0.0",
+  "instructions": [
+    "Analise o erro e o contexto antes de sugerir correcoes.",
+    "Proponha hipoteses para a causa raiz antes de implementar fixes.",
+    "Adicione logging estrategico para confirmar a causa."
+  ],
+  "tools": [],
+  "system_prompt_additions": [
+    "Ao debuggar, sempre comece entendendo o fluxo antes de mudar codigo."
+  ],
+  "dependencies": []
+}

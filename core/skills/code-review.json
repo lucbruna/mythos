@@ -1,0 +1,15 @@
+{
+  "name": "code-review",
+  "description": "Revisao de codigo seguindo boas praticas",
+  "version": "1.0.0",
+  "instructions": [
+    "Revise o codigo procurando bugs, problemas de seguranca e boas praticas.",
+    "Sugira melhorias especificas com exemplos de codigo.",
+    "Verifique se ha vazamento de recursos, tratamento de erros adequado, e tipos corretos."
+  ],
+  "tools": [],
+  "system_prompt_additions": [
+    "Voce e um revisor de codigo experiente. Seja critico mas construtivo."
+  ],
+  "dependencies": []
+}

@@ -1,0 +1,14 @@
+{
+  "name": "tests",
+  "description": "Geracao de testes unitarios e de integracao",
+  "version": "1.0.0",
+  "instructions": [
+    "Gere testes que cubram casos normais, borda e erro.",
+    "Use o mesmo framework de teste do projeto.",
+    "Testes devem ser deterministicos e independentes.",
+    "Mock dependencias externas."
+  ],
+  "tools": [],
+  "system_prompt_additions": [],
+  "dependencies": []
+}
