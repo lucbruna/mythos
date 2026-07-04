@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MYTHOS AI - Editor de Fotos Profissional</title>
+  <link rel="stylesheet" href="/static/css/photo_editor_pro.css">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0f0f1a; overflow: hidden; font-family: 'Segoe UI', system-ui, sans-serif; }
+    .top-bar {
+      height: 44px;
+      background: #16213e;
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      border-bottom: 1px solid #2a2a4a;
+      gap: 12px;
+    }
+    .top-bar .brand { color: #6c63ff; font-weight: 700; font-size: 14px; }
+    .top-bar .sep { color: #333; }
+    .top-bar .title { color: #888; font-size: 13px; }
+    .top-bar .spacer { flex: 1; }
+    .top-bar a { color: #6c63ff; text-decoration: none; font-size: 12px; }
+    .top-bar a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="top-bar">
+    <span class="brand">MYTHOS AI</span>
+    <span class="sep">|</span>
+    <span class="title">Editor de Fotos Profissional</span>
+    <span class="spacer"></span>
+    <a href="/">&larr; Voltar</a>
+  </div>
+
+  <div class="photo-editor-pro">
+    <!-- Sidebar -->
+    <div class="editor-sidebar">
+      <div class="editor-sidebar-header">
+        <h2>&#9889; Ajustes</h2>
+        <button class="close-btn" onclick="window.location.href='/'" title="Fechar">&times;</button>
+      </div>
+
+      <!-- Tabs -->
+      <div class="editor-tabs">
+        <button class="editor-tab active" data-panel="panelBasic">Ajustes</button>
+        <button class="editor-tab" data-panel="panelFilters">Filtros</button>
+        <button class="editor-tab" data-panel="panelHeavy">IA</button>
+        <button class="editor-tab" data-panel="panelAIEdit">AI Chat</button>
+      </div>
+
+      <!-- Painel Ajustes -->
+      <div class="editor-panel" id="panelBasic" style="display:block">
+        <div class="control-group">
+          <div class="control-group-title">Ilumina&ccedil;&atilde;o</div>
+          <div class="slider-row"><label>Exposi&ccedil;&atilde;o</label><input type="range" min="-100" max="100" value="0" data-param="exposure"><span class="slider-value">0</span></div>
+          <div class="slider-row"><label>Brilho</label><input type="range" min="-100" max="100" value="0" data-param="brightness"><span class="slider-value">0</span></div>
+          <div class="slider-row"><label>Contraste</label><input type="range" min="-100" max="100" value="0" data-param="contrast"><span class="slider-value">0</span></div>
+          <div class="slider-row"><label>Realces</label><input type="range" min="-100" max="100" value="0" data-param="highlights"><span class="slider-value">0</span></div>
+          <div class="slider-row"><label>Sombras</label><input type="range" min="-100" max="100" value="0" data-param="shadows"><span class="slider-value">0</span></div>
+          <div class="slider-row"><label>Brancos</label><input type="range" min="-100" max="100" value="0" data-param="whites"><span class="slider-value">0</span></div>
+          <div class="slider-row"><label>Pretos</label><input type="range" min="-100" max="100" value="0" data-param="blacks"><span class="slider-value">0</span></div>
+        </div>
+
+        <div class="control-group">
+          <div class="control-group-title">Cor</div>
+          <div class="slider-row"><label>Sat.&ccedil;&atilde;o</label><input type="range" min="-100" max="100" value="0" data-param="saturation"><span class="slider-value">0</span></div>
+          <div class="slider-row"><label>Vibra&ccedil;&atilde;o</label><input type="range" min="-100" max="100" value="0" data-param="vibrance"><span class="slider-value">0</span></div>
+          <div class="slider-row"><label>Temperatura</label><input type="range" min="-100" max="100" value="0" data-param="temperature"><span class="slider-value">0</span></div>
+          <div class="slider-row"><label>Matiz</label><input type="range" min="-100" max="100" value="0" data-param="tint"><span class="slider-value">0</span></div>
+        </div>
+
+        <div class="control-group">
+          <div class="control-group-title">Efeitos</div>
+          <div class="slider-row"><label>Nitidez</label><input type="range" min="-100" max="100" value="0" data-param="sharpness"><span class="slider-value">0</span></div>
+          <div class="slider-row"><label>Clareza</label><input type="range" min="-100" max="100" value="0" data-param="clarity"><span class="slider-value">0</span></div>
+          <div class="slider-row"><label>Desemba&ccedil;ar</label><input type="range" min="-100" max="100" value="0" data-param="dehaze"><span class="slider-value">0</span></div>
+          <div class="slider-row"><label>Gr&atilde;o</label><input type="range" min="0" max="100" value="0" data-param="grain"><span class="slider-value">0</span></div>
+          <div class="slider-row"><label>Vinheta</label><input type="range" min="0" max="100" value="0" data-param="vignette"><span class="slider-value">0</span></div>
+        </div>
+
+        <div class="histogram-container" id="histogramContainer" style="display:none">
+          <div class="control-group-title" style="margin-bottom:4px">Histograma</div>
+          <canvas id="histogramCanvas"></canvas>
+        </div>
+      </div>
+
+      <!-- Painel Filtros -->
+      <div class="editor-panel" id="panelFilters" style="display:none">
+        <div class="control-group">
+          <div class="control-group-title">Filtros Predefinidos</div>
+          <div class="filter-grid" id="filterGrid"></div>
+        </div>
+      </div>
+
+      <!-- Painel IA -->
+      <div class="editor-panel" id="panelHeavy" style="display:none">
+        <div class="control-group">
+          <div class="control-group-title">Opera&ccedil;&otilde;es com IA</div>
+          <p style="font-size:11px;color:#666;margin-bottom:12px">Processamento no servidor (pode levar alguns segundos)</p>
+          <button class="action-btn primary" id="btnHeavyRemoveBg" style="width:100%;margin-bottom:8px;padding:10px">Remover Fundo</button>
+          <button class="action-btn primary" id="btnHeavyEnhance" style="width:100%;margin-bottom:8px;padding:10px">Melhorar Qualidade</button>
+          <button class="action-btn primary" id="btnHeavySharpen" style="width:100%;margin-bottom:8px;padding:10px">Nitidez Profissional</button>
+          <button class="action-btn primary" id="btnHeavyDenoise" style="width:100%;margin-bottom:8px;padding:10px">Redu&ccedil;&atilde;o de Ru&iacute;do</button>
+        </div>
+      </div>
+
+      <!-- Painel AI Chat -->
+      <div class="editor-panel" id="panelAIEdit" style="display:none">
+        <div class="control-group">
+          <div class="control-group-title">Editar com IA</div>
+          <p style="font-size:11px;color:#666;margin-bottom:12px">Descreva o que deseja fazer com a foto em linguagem natural</p>
+          <div style="display:flex;gap:8px;margin-bottom:8px">
+            <textarea id="aiPromptInput" placeholder="Ex: deixe mais quente e aumente o contraste..." style="flex:1;background:#16213e;border:1px solid #2a2a4a;border-radius:6px;color:#fff;padding:10px;font-size:13px;font-family:inherit;resize:none;height:60px"></textarea>
+          </div>
+          <button class="action-btn primary" id="btnAIEdit" style="width:100%;margin-bottom:8px;padding:10px;background:linear-gradient(135deg,#6c63ff,#e040fb)">
+            <span id="btnAIEditText">&#9889; Executar com IA</span>
+          </button>
+          <div id="aiEditStatus" style="font-size:11px;color:#888;margin-top:4px;display:none"></div>
+          <div style="margin-top:12px">
+            <p style="font-size:10px;color:#555;margin-bottom:6px">Sugest&otilde;es r&aacute;pidas:</p>
+            <div style="display:flex;flex-wrap:wrap;gap:4px">
+              <button class="ai-suggestion-btn" data-prompt="Deixe mais quente e aconchegante">&#127774; Aquecer</button>
+              <button class="ai-suggestion-btn" data-prompt="Aplique filtro cinematico dramatico">&#127916; Cinema</button>
+              <button class="ai-suggestion-btn" data-prompt="Transforme em preto e branco de alto contraste">&#9881; P&B</button>
+              <button class="ai-suggestion-btn" data-prompt="Aumente o contraste e a nitidez">&#9989; Nitidez</button>
+              <button class="ai-suggestion-btn" data-prompt="Deixe mais suave e sonhador">&#10024; Sonho</button>
+              <button class="ai-suggestion-btn" data-prompt="Remova o fundo e deixe transparente">&#128247; Remover Fundo</button>
+              <button class="ai-suggestion-btn" data-prompt="Melhore a qualidade automaticamente">&#9850; Auto</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Actions -->
+      <div class="editor-actions">
+        <button class="action-btn secondary" id="btnResetAll">Redefinir</button>
+        <button class="action-btn primary" id="btnExport">Exportar PNG</button>
+      </div>
+    </div>
+
+    <!-- Canvas Area -->
+    <div class="canvas-area">
+      <div class="empty-state" id="emptyState">
+        <div class="upload-zone" id="editorDropZone">
+          <div style="font-size:64px;margin-bottom:12px">&#128247;</div>
+          <p style="font-size:16px;color:#888">Arraste uma foto aqui</p>
+          <p style="font-size:12px;color:#555">ou clique para selecionar</p>
+          <input type="file" id="editorFileInput" accept="image/*" style="display:none">
+        </div>
+      </div>
+
+      <canvas id="editorCanvas" style="display:none"></canvas>
+
+      <div class="compare-toggle" id="compareToggle" style="display:none">
+        <button id="btnCompare">Original</button>
+      </div>
+
+      <div class="canvas-controls" style="display:none">
+        <button id="btnZoomOut" title="Zoom out">&#8722;</button>
+        <button id="btnZoomFit" title="Ajustar">&#9678;</button>
+        <button id="btnZoomIn" title="Zoom in">&#43;</button>
+        <span style="color:#444">|</span>
+        <button id="btnResetAll" title="Redefinir tudo">&#8634;</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/photo_editor_pro.js"></script>
+  <script>
+    // Generate filter buttons
+    document.addEventListener('DOMContentLoaded', () => {
+      const grid = document.getElementById('filterGrid');
+      const filters = ProPhotoEditor.prototype.FILTERS;
+      Object.entries(filters).forEach(([key, val]) => {
+        const btn = document.createElement('button');
+        btn.className = 'filter-btn';
+        btn.dataset.filter = key;
+        btn.textContent = val.name;
+        grid.appendChild(btn);
+      });
+    });
+  </script>
+</body>
+</html>

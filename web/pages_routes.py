@@ -17,6 +17,10 @@ def register_pages(app):
     async def dashboard(request: Request):
         return templates.TemplateResponse(request, "dashboard.html")
 
+    @app.get("/video-editor", response_class=HTMLResponse)
+    async def video_editor(request: Request):
+        return templates.TemplateResponse(request, "video_editor.html")
+
     @app.get("/login", response_class=HTMLResponse)
     async def login_page():
         return HTMLResponse("""<!DOCTYPE html>

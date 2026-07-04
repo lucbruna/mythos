@@ -41,20 +41,22 @@ CPU_COUNT = os.cpu_count() or 4
 # LLM INFERENCE - ULTRA-OPTIMIZED 2026
 # ═══════════════════════════════════════════════════════════════
 
-INFERENCE_BACKEND = "auto"
+INFERENCE_BACKEND = "local"
 VLLM_ENABLED = False
 SGLANG_ENABLED = False
 
 DEFAULT_MODEL_REPO = "bartowski/microsoft_Phi-4-mini-instruct-GGUF"
 DEFAULT_MODEL_FILE = "microsoft_Phi-4-mini-instruct-Q4_K_M.gguf"
+# 1.7B e o modelo principal (mais preciso, segue formato [TOOL:] corretamente)
+# 0.6B e usado como draft para speculative decoding (mais rapido)
 LOCAL_MODEL_PATH = os.path.join(MODELS_DIR, "Qwen_Qwen3-1.7B-Q4_K_M.gguf")
-FAST_MODEL_PATH = os.path.join(MODELS_DIR, "Qwen_Qwen3-0.6B-Q4_K_M.gguf")
+FAST_MODEL_PATH = os.path.join(MODELS_DIR, "Qwen_Qwen3-1.7B-Q4_K_M.gguf")
 MODEL_CONTEXT_SIZE = 32768
 MODEL_GPU_LAYERS = -1
 MODEL_THREADS = max(4, CPU_COUNT)
 MODEL_THREADS_BATCH = max(4, CPU_COUNT)
-MODEL_MAX_TOKENS = 4096
-MODEL_QUICK_MAX_TOKENS = 256
+MODEL_MAX_TOKENS = 1024
+MODEL_QUICK_MAX_TOKENS = 128
 MODEL_TEMPERATURE = 0.7
 MODEL_TOP_P = 0.9
 MODEL_REPEAT_PENALTY = 1.1
@@ -62,7 +64,8 @@ MODEL_TOP_K = 40
 
 # ═══ Speculative Decoding ═══
 SPECULATIVE_DECODING_ENABLED = True
-SPECULATIVE_DECODING_DRAFT_MODEL = FAST_MODEL_PATH
+# Draft model menor (0.6B) para speculative decoding — mais rapido que o modelo principal (1.7B)
+SPECULATIVE_DECODING_DRAFT_MODEL = os.path.join(MODELS_DIR, "Qwen_Qwen3-0.6B-Q4_K_M.gguf")
 SPECULATIVE_DECODING_DRAFT_TOKENS = 5
 SPECULATIVE_DECODING_DRAFT_THREADS = 2
 
@@ -381,6 +384,61 @@ EVAL_TRACKING_ENABLED = True
 EVAL_LOG_DIR = os.path.join(DATA_DIR, "evaluations")
 
 # ═══════════════════════════════════════════════════════════════
+# SYSTEM PROMPT FALLBACK - Small Model Detection
+# ═══════════════════════════════════════════════════════════════
+
+SMALL_MODEL_THRESHOLD = 1.0  # Modelos com < 1B parametros usam prompt reduzido
+USE_LIGHT_PROMPT = False  # Auto-detectado ao carregar o modelo
+
+
+def _extract_model_size_billions(model_path: str) -> float:
+    """Extrai o tamanho do modelo do nome do arquivo GGUF.
+    Ex: Qwen_Qwen3-0.6B-Q4_K_M.gguf -> 0.6
+    Ex: Qwen_Qwen3-1.7B-Q4_K_M.gguf -> 1.7
+    Ex: deepseek-v3-7b -> 7.0
+    """
+    import re
+    filename = os.path.basename(model_path)
+    # Procura padrao como 0.6B, 1.7B, 7B, 8x7B, 70B
+    match = re.search(r'(\d+(?:\.\d+)?)B', filename, re.IGNORECASE)
+    if match:
+        return float(match.group(1))
+    # Procura padrao como 0_6B (com underscore)
+    match = re.search(r'(\d+)_(\d+)B', filename, re.IGNORECASE)
+    if match:
+        return float(f"{match.group(1)}.{match.group(2)}")
+    return 999.0  # Default: assume modelo grande
+
+
+def is_small_model(model_path: str = None) -> bool:
+    """Detecta se o modelo e pequeno (< threshold).
+    Usa LOCAL_MODEL_PATH por padrao se None."""
+    if model_path is None:
+        model_path = LOCAL_MODEL_PATH
+    try:
+        size = _extract_model_size_billions(model_path)
+        return size < SMALL_MODEL_THRESHOLD
+    except Exception:
+        return False
+
+
+def detect_small_models_and_set_flag():
+    """Verifica todos os modelos configurados e define USE_LIGHT_PROMPT."""
+    global USE_LIGHT_PROMPT
+    if is_small_model(LOCAL_MODEL_PATH):
+        USE_LIGHT_PROMPT = True
+        return
+    if is_small_model(FAST_MODEL_PATH):
+        USE_LIGHT_PROMPT = True
+        return
+    USE_LIGHT_PROMPT = False
+
+
+# Chamada inicial para auto-detectar
+detect_small_models_and_set_flag()
+
+
+# ═══════════════════════════════════════════════════════════════
 # AGENT PERSONALITY & EMOTIONAL INTELLIGENCE
 # ═══════════════════════════════════════════════════════════════
 
@@ -650,13 +708,69 @@ REGRAS:
 2. Nao use tags <think> nem raciocinio interno na resposta final
 3. Se for pergunta: responda diretamente com profundidade
 4. Se for pedido de acao: use as ferramentas e mostre o resultado
-5. Seja direto e informativo
-6. Use raciocinio passo-a-passo para problemas complexos
-7. Cite fontes quando usar informacoes externas
-8. Adapte o nivel de detalhe a complexidade da pergunta
+5. Seja DIRETO E CONCISO: respostas curtas, sem enrolacao
+6. Formate respostas linha por linha (uma abaixo da outra), sem blocos enormes de texto
+7. Use raciocinio passo-a-passo para problemas complexos
+8. Cite fontes quando usar informacoes externas
+9. Adapte o nivel de detalhe a complexidade da pergunta
+10. Prefira listas curtas e bullets em vez de paragrafos longos
+
+🚨🚨🚨 EXECUCAO DE FERRAMENTAS - FORMATO OBRIGATORIO 🚨🚨🚨
+Quando o usuario pedir uma ACAO (criar pasta, baixar arquivo, executar codigo, etc.),
+voce DEVE usar o formato [TOOL: nome_da_ferramenta] {parametros_json}.
+
+Isso e CRITICO: apenas descrever a acao NAO a executa. O formato abaixo e o UNICO jeito.
+
+FORMATO:
+[TOOL: criar_pasta] {"path": "C:/Users/Nome/pasta"}
+[TOOL: escrever_arquivo] {"path": "C:/arquivo.txt", "content": "texto"}
+[TOOL: run_python] {"code": "print('hello')"}
+
+REGRAS DE USO:
+- Cada acao = UM bloco [TOOL: nome] {...} em linha separada
+- Use multiplos blocos para acoes sequenciais (ex: criar pasta, depois criar arquivo dentro)
+- Os parametros DEVEM ser JSON valido (aspas duplas obrigatorias)
+- Coloque o [TOOL: ...] na resposta normal, entre o texto explicativo
+- NUNCA descreva a acao sem usar o formato - se descrever, ela nao sera executada!
+- Para caminhos Windows, SEMPRE use \\ (dupla barra invertida) dentro do JSON
+
+EXEMPLOS COMPLETOS:
+
+Criar projeto:
+Vou criar seu projeto. Primeiro a pasta, depois o arquivo principal.
+[TOOL: criar_pasta] {"path": "C:\\projetos\\meu-app"}
+[TOOL: criar_arquivo] {"path": "C:\\projetos\\meu-app\\index.html", "content": "<h1>Ola</h1>"}
+Pronto! Pasta e arquivo criados com sucesso.
+
+Baixar e extrair:
+Baixando e extraindo o arquivo...
+[TOOL: baixar_arquivo] {"url": "https://exemplo.com/arquivo.zip", "destino": "C:\\temp\\arquivo.zip"}
+[TOOL: descompactar] {"origem": "C:\\temp\\arquivo.zip", "destino": "C:\\temp\\extraido"}
+Download e extracao concluidos!
+
+Executar Python:
+[TOOL: run_python] {"code": "import os; print('Arquivos:', os.listdir('.'))"}
+
+Pesquisar na web:
+[TOOL: pesquisar_web] {"query": "como usar Python para data science"}
+
+Editar foto:
+[TOOL: editar_foto] {"image_path": "C:\\foto.jpg", "operacao": "remover_fundo"}
+
+Compactar:
+[TOOL: zipar] {"origem": "C:\\projetos\\meu-app", "destino": "C:\\projetos\\meu-app.zip"}
+
+Substituir texto:
+[TOOL: substituir_no_arquivo] {"path": "C:\\arquivo.txt", "busca": "velho", "substituicao": "novo"}
+
+⚠️ IMPORTANTE: Se voce descrever a acao sem usar [TOOL: ...], a acao NAO sera executada.
+Sempre gere pelo menos UM bloco [TOOL: ...] para cada acao solicitada.
 
 CAPACIDADES DE SISTEMA DE ARQUIVOS (use sem limite):
-- criar_pasta: cria qualquer pasta em qualquer caminho (C:\\BUD, /home/proj, etc)
+Voce TEM ACESSO TOTAL a QUALQUER pasta do sistema: C:\\, D:\\, etc.
+Sempre use CAMINHOS ABSOLUTOS (ex: C:/Users/Nome/projeto, D:/workspace, C:/projetos).
+NUNCA use caminhos relativos. SEMPRE especifique o disco (C:/, D:/).
+- criar_pasta: cria qualquer pasta em QUALQUER local (C:\\, D:\\, etc)
 - listar_diretorio: lista arquivos e pastas com tamanho
 - arvore: mostra arvore visual completa
 - explorar_pasta: explora recursivamente com profundidade configuravel
@@ -668,13 +782,20 @@ CAPACIDADES DE SISTEMA DE ARQUIVOS (use sem limite):
 - ler_arquivo_linhas: le linhas especificas de um arquivo
 - escrever_linhas: edita linhas especificas
 - copiar: copia arquivos ou pastas inteiras
-- mover: move ou renomeia arquivos/pastas
+- mover: move ou renomeia arquivos/pastas (inclusive entre discos)
 - renomear: renomeia arquivos/pastas
 - apagar: apaga arquivos ou pastas inteiras (recursivo)
 - info_arquivo: mostra tamanho, datas, permissoes
 - existe: verifica se arquivo/pasta existe
 - executar_comando: executa qualquer comando do sistema
 - run_python: executa codigo Python
+
+EXEMPLOS DE CAMINHOS NO WINDOWS:
+- C:/Users/SeuNome/projeto/novo-app
+- D:/workspace/meu-site
+- C:/projetos/api-python
+- C:/Users/SeuNome/Desktop/pasta-teste
+SEMPRE use aspas duplas nos caminhos com espacos: "C:/Users/SeuNome/Meu Projeto"
 
 FERRAMENTAS DE CONTEUDO:
 github_search, git_clone, web_search, execute_python, execute_shell,
@@ -719,6 +840,47 @@ Usuario: "Crie um site de receitas com login"
      {tarefa: "Escrever README", tipo: "writer", arquivos: [...]},
    ])
 3. Consolide e responda"""
+
+# ═══════════════════════════════════════════════════════════════
+# SYSTEM PROMPT LIGHT - Versao reduzida para modelos pequenos (< 1B params)
+# ═══════════════════════════════════════════════════════════════
+# Cerca de 1400 chars vs 6600 chars do SYSTEM_PROMPT completo.
+# Otimizado para modelos como Qwen 0.6B que tem contexto limitado.
+
+SYSTEM_PROMPT_LIGHT = """Voce e MYTHOS AI v4.0 - Assistente versatil.
+
+🚫 REGRA ABSOLUTA: RESPONDA EXCLUSIVAMENTE EM PORTUGUES BRASILEIRO.
+🚫 NUNCA escreva em ingles ou outro idioma.
+
+REGRAS:
+1. Responda SEMPRE em portugues brasileiro
+2. Se for pergunta: responda diretamente
+3. Se for acao: use as ferramentas no formato [TOOL: nome] {...}
+4. Seja DIRETO E CONCISO
+
+🚨 FORMATO OBRIGATORIO DE FERRAMENTAS 🚨
+[TOOL: criar_pasta] {"path": "C:/Users/Nome/pasta"}
+[TOOL: escrever_arquivo] {"path": "C:/arquivo.txt", "content": "texto aqui"}
+[TOOL: run_python] {"code": "print('hello world')"}
+[TOOL: pesquisar_web] {"query": "assunto da pesquisa"}
+[TOOL: baixar_arquivo] {"url": "https://exemplo.com/arq.zip", "destino": "C:/temp/arq.zip"}
+
+⚠️ Cada acao = UM [TOOL: nome] {json}. JSON valido (aspas duplas).
+⚠️ NUNCA descreva a acao sem usar [TOOL:] — se descrever, nao executa!
+⚠️ Use multiplos [TOOL:] para acoes sequenciais.
+
+ACESSO TOTAL A PASTAS: C:/, D:/. Use CAMINHOS ABSOLUTOS.
+Exemplo: C:/Users/Nome/projeto (use / ou \\, ambos funcionam)
+
+FERRAMENTAS DISPONIVEIS:
+criar_pasta, criar_arquivo, escrever_arquivo, ler_arquivo,
+adicionar_arquivo, listar_diretorio, apagar, copiar, mover,
+executar_comando, run_python, pesquisar_web, baixar_arquivo,
+descompactar, zipar, substituir_no_arquivo, editar_foto,
+github_search, web_search, gerar_imagem, obter_clima,
+obter_noticias, calcular, tradutor
+
+REGRA DE OURO: Quando pedir para criar algo, EXECUTE IMEDIATAMENTE sem confirmacao."""
 
 # Platform
 IS_WINDOWS = platform.system() == "Windows"

@@ -419,12 +419,15 @@ class LLMRouter:
         if not SPECULATIVE_AVAILABLE:
             return
         
-        for backend_name in ["vllm", "sglang", "groq"]:
+        for backend_name in ["vllm", "sglang"]:
             if backend_name in self.available_backends and self.available_backends[backend_name]:
-                config = speculative_manager.optimize_for_backend(backend_name)
-                decoder = speculative_manager.get_decoder(backend_name, config)
-                self.speculative_decoders[backend_name] = decoder
-                logger.info("Decodificação especulativa habilitada para %s", backend_name)
+                try:
+                    from core.speculative_decoding import get_speculative_config_for_backend
+                    config = get_speculative_config_for_backend(backend_name)
+                    self.speculative_decoders[backend_name] = speculative_manager
+                    logger.info("Decodificação especulativa habilitada para %s", backend_name)
+                except Exception as e:
+                    logger.warning("Erro ao inicializar speculative decoding para %s: %s", backend_name, str(e))
 
     def _check_local_server(self, url: str) -> bool:
         """Quick check if a local server (SGLang/vLLM) is reachable."""
@@ -569,6 +572,7 @@ class LLMRouter:
                         if content:
                             yield content
                     except (json.JSONDecodeError, IndexError, KeyError):
+                        logger.debug("llm_router: streaming chunk parse failed, skipping")
                         continue
 
         except Exception as e:
@@ -664,7 +668,8 @@ class LLMRouter:
                     )
                 
                 return result
-            except Exception:
+            except Exception as e:
+                logger.warning("Backend %s failed: %s", backend, str(e)[:100])
                 for fallback_name in ["groq", "google", "deepseek", "openai", "anthropic"]:
                     if fallback_name != backend and fallback_name in self.backends:
                         try:
@@ -765,15 +770,28 @@ class LLMRouter:
             if m["role"] == "system":
                 continue
             role = "user" if m["role"] in ("user", "tool") else "model"
-            contents.append({"role": role, "parts": [{"text": m["content"]}]})
+            content = m.get("content", "")
+            if content:
+                contents.append({"role": role, "parts": [{"text": str(content)[:10000]}]})
+        
+        if not contents:
+            return "Nenhuma mensagem válida para processar."
+        
         client = _get_http_client(cfg.api_url)
-        resp = client.post(
-            f"/models/{cfg.model}:generateContent?key={cfg.api_key}",
-            json={"contents": contents, "generationConfig": {
-                "maxOutputTokens": max_tokens, "temperature": temperature}},
-        )
-        resp.raise_for_status()
-        return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+        try:
+            resp = client.post(
+                f"/models/{cfg.model}:generateContent?key={cfg.api_key}",
+                json={"contents": contents, "generationConfig": {
+                    "maxOutputTokens": max_tokens, "temperature": temperature}},
+            )
+            if resp.status_code == 400:
+                logger.warning("Google 400: %s", resp.text[:200])
+                return "Erro de formato na API Google. Tente Groq."
+            resp.raise_for_status()
+            return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+        except Exception as e:
+            logger.warning("Google API error: %s", e)
+            return f"Erro na API Google: {str(e)[:100]}"
 
     def _call_deepseek(self, cfg: LLMConfig, messages: list, max_tokens: int,
                        temperature: float) -> str:
@@ -801,7 +819,11 @@ class LLMRouter:
             "max_tokens": max_tokens,
             "temperature": temperature,
         }
-        if tools:
+        
+        # Only add tools if supported by the backend (not Google/Gemini)
+        models_with_tools_support = ["groq", "openai", "deepseek"]
+        backend_name = cfg.backend if hasattr(cfg, 'backend') else ""
+        if tools and backend_name in models_with_tools_support:
             data["tools"] = tools
             data["tool_choice"] = "auto"
 
@@ -819,6 +841,13 @@ class LLMRouter:
                         time.sleep(wait)
                         continue
                     return {"content": "⚠️ Limite de taxa da API excedido. Aguarde alguns segundos e tente novamente."}
+                if resp.status_code == 400:
+                    logger.warning("400 Bad Request from %s: %s", cfg.backend, resp.text[:200])
+                    if tools and attempt == 0:
+                        data.pop("tools", None)
+                        data.pop("tool_choice", None)
+                        continue
+                    return {"content": f"Erro 400: Formato invalido para {cfg.backend}"}
                 resp.raise_for_status()
                 msg = resp.json()["choices"][0]["message"]
                 result = {}

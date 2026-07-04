@@ -301,6 +301,11 @@ async def dashboard(request: Request):
     return templates.TemplateResponse(request, "dashboard.html")
 
 
+@app.get("/photo-editor", response_class=HTMLResponse)
+async def photo_editor_page(request: Request):
+    return templates.TemplateResponse(request, "photo_editor_pro.html")
+
+
 @app.get("/login", response_class=HTMLResponse)
 async def login_page():
     return HTMLResponse("""<!DOCTYPE html>
@@ -2089,6 +2094,298 @@ async def api_photo_info(request: Request):
         return JSONResponse({'success': False, 'error': str(e)}, status_code=500)
 
 
+# ── AI-Powered Face Operations ────────────────────────────────
+
+@app.post("/api/photo/fix-eyes")
+async def api_photo_fix_eyes(request: Request):
+    """Corrige olhos fechados em fotos usando IA."""
+    try:
+        from starlette.concurrency import run_in_threadpool
+        from tools.photo_editor import photo_editor
+        data = await request.json()
+        image_path = data.get('image_path', '')
+        strength = data.get('strength', 0.8)
+        if not image_path or not os.path.exists(image_path):
+            return JSONResponse({'success': False, 'error': 'Imagem nao encontrada'}, status_code=400)
+        result = await run_in_threadpool(photo_editor.fix_closed_eyes, image_path, strength)
+        d = result.to_dict()
+        b64 = _result_to_base64(result)
+        d["result_image"] = b64
+        return JSONResponse(d)
+    except Exception as e:
+        return JSONResponse({'success': False, 'error': str(e)}, status_code=500)
+
+
+@app.post("/api/photo/fix-skin-tone")
+async def api_photo_fix_skin_tone(request: Request):
+    """Corrige tom de pele usando deteccao de pele + ajustes de cor."""
+    try:
+        from starlette.concurrency import run_in_threadpool
+        from tools.photo_editor import photo_editor
+        data = await request.json()
+        image_path = data.get('image_path', '')
+        target_tone = data.get('target_tone', 'natural')
+        brightness = data.get('brightness', 1.1)
+        saturation = data.get('saturation', 1.05)
+        warmth = data.get('warmth', 0.05)
+        if not image_path or not os.path.exists(image_path):
+            return JSONResponse({'success': False, 'error': 'Imagem nao encontrada'}, status_code=400)
+        result = await run_in_threadpool(photo_editor.fix_skin_tone, image_path, target_tone,
+                                          brightness, saturation, warmth)
+        d = result.to_dict()
+        b64 = _result_to_base64(result)
+        d["result_image"] = b64
+        return JSONResponse(d)
+    except Exception as e:
+        return JSONResponse({'success': False, 'error': str(e)}, status_code=500)
+
+
+@app.post("/api/photo/beauty-retouch")
+async def api_photo_beauty_retouch(request: Request):
+    """Retoque profissional completo: pele, dentes, olhos, manchas."""
+    try:
+        from starlette.concurrency import run_in_threadpool
+        from tools.photo_editor import photo_editor
+        data = await request.json()
+        image_path = data.get('image_path', '')
+        skin_smoothing = data.get('skin_smoothing', 0.7)
+        teeth_whitening = data.get('teeth_whitening', True)
+        eye_enhancement = data.get('eye_enhancement', True)
+        blemish_removal = data.get('blemish_removal', True)
+        if not image_path or not os.path.exists(image_path):
+            return JSONResponse({'success': False, 'error': 'Imagem nao encontrada'}, status_code=400)
+        result = await run_in_threadpool(photo_editor.beauty_retouch, image_path, skin_smoothing,
+                                          teeth_whitening, eye_enhancement, blemish_removal)
+        d = result.to_dict()
+        b64 = _result_to_base64(result)
+        d["result_image"] = b64
+        return JSONResponse(d)
+    except Exception as e:
+        return JSONResponse({'success': False, 'error': str(e)}, status_code=500)
+
+
+@app.post("/api/photo/auto-enhance")
+async def api_photo_auto_enhance(request: Request):
+    """Melhoria automatica completa: exposicao, cor, nitidez, rosto."""
+    try:
+        from starlette.concurrency import run_in_threadpool
+        from tools.photo_editor import photo_editor
+        data = await request.json()
+        image_path = data.get('image_path', '')
+        style = data.get('style', 'auto')
+        if not image_path or not os.path.exists(image_path):
+            return JSONResponse({'success': False, 'error': 'Imagem nao encontrada'}, status_code=400)
+        result = await run_in_threadpool(photo_editor.auto_enhance_photo, image_path, style)
+        d = result.to_dict()
+        b64 = _result_to_base64(result)
+        d["result_image"] = b64
+        return JSONResponse(d)
+    except Exception as e:
+        return JSONResponse({'success': False, 'error': str(e)}, status_code=500)
+
+
+# ── PRO PHOTO ENGINE ENDPOINTS ────────────────────────────────
+
+@app.post("/api/photo/pro-auto-enhance")
+async def api_pro_auto_enhance(request: Request):
+    """Melhoria profissional automatica com MCTS planning + scene detection."""
+    try:
+        from starlette.concurrency import run_in_threadpool
+        from tools.photo_editor import photo_editor
+        data = await request.json()
+        image_path = data.get('image_path', '')
+        if not image_path or not os.path.exists(image_path):
+            return JSONResponse({'success': False, 'error': 'Imagem nao encontrada'}, status_code=400)
+        result = await run_in_threadpool(photo_editor.pro_auto_enhance, image_path)
+        d = result.to_dict()
+        b64 = _result_to_base64(result)
+        d["result_image"] = b64
+        return JSONResponse(d)
+    except Exception as e:
+        return JSONResponse({'success': False, 'error': str(e)}, status_code=500)
+
+
+@app.post("/api/photo/pro-denoise")
+async def api_pro_denoise(request: Request):
+    """Denoise profissional estilo DeepPRIME XD3."""
+    try:
+        from starlette.concurrency import run_in_threadpool
+        from tools.photo_editor import photo_editor
+        data = await request.json()
+        image_path = data.get('image_path', '')
+        strength = data.get('strength', 0.7)
+        if not image_path or not os.path.exists(image_path):
+            return JSONResponse({'success': False, 'error': 'Imagem nao encontrada'}, status_code=400)
+        result = await run_in_threadpool(photo_editor.pro_denoise, image_path, strength)
+        d = result.to_dict()
+        b64 = _result_to_base64(result)
+        d["result_image"] = b64
+        return JSONResponse(d)
+    except Exception as e:
+        return JSONResponse({'success': False, 'error': str(e)}, status_code=500)
+
+
+@app.post("/api/photo/pro-color-grade")
+async def api_pro_color_grade(request: Request):
+    """Color grading profissional com LUTs e curvas."""
+    try:
+        from starlette.concurrency import run_in_threadpool
+        from tools.photo_editor import photo_editor
+        data = await request.json()
+        image_path = data.get('image_path', '')
+        style = data.get('style', 'cinematic')
+        strength = data.get('strength', 0.7)
+        if not image_path or not os.path.exists(image_path):
+            return JSONResponse({'success': False, 'error': 'Imagem nao encontrada'}, status_code=400)
+        result = await run_in_threadpool(photo_editor.pro_color_grade, image_path, style, strength)
+        d = result.to_dict()
+        b64 = _result_to_base64(result)
+        d["result_image"] = b64
+        return JSONResponse(d)
+    except Exception as e:
+        return JSONResponse({'success': False, 'error': str(e)}, status_code=500)
+
+
+@app.post("/api/photo/pro-face-retouch")
+async def api_pro_face_retouch(request: Request):
+    """Retoque facial profissional estilo BeautyGRPO CVPR 2026."""
+    try:
+        from starlette.concurrency import run_in_threadpool
+        from tools.photo_editor import photo_editor
+        data = await request.json()
+        image_path = data.get('image_path', '')
+        skin_smooth = data.get('skin_smooth', 0.6)
+        eye_enhance = data.get('eye_enhance', True)
+        teeth_whiten = data.get('teeth_whiten', True)
+        blemish_remove = data.get('blemish_remove', True)
+        if not image_path or not os.path.exists(image_path):
+            return JSONResponse({'success': False, 'error': 'Imagem nao encontrada'}, status_code=400)
+        result = await run_in_threadpool(photo_editor.pro_face_retouch, image_path, skin_smooth,
+                                          eye_enhance, teeth_whiten, blemish_remove)
+        d = result.to_dict()
+        b64 = _result_to_base64(result)
+        d["result_image"] = b64
+        return JSONResponse(d)
+    except Exception as e:
+        return JSONResponse({'success': False, 'error': str(e)}, status_code=500)
+
+
+@app.post("/api/photo/pro-frequency-edit")
+async def api_pro_frequency_edit(request: Request):
+    """Edicao por dominio de frequencia (textura + estrutura)."""
+    try:
+        from starlette.concurrency import run_in_threadpool
+        from tools.photo_editor import photo_editor
+        data = await request.json()
+        image_path = data.get('image_path', '')
+        texture = data.get('texture', 0.3)
+        structure = data.get('structure', 0.0)
+        if not image_path or not os.path.exists(image_path):
+            return JSONResponse({'success': False, 'error': 'Imagem nao encontrada'}, status_code=400)
+        result = await run_in_threadpool(photo_editor.pro_frequency_edit, image_path, texture, structure)
+        d = result.to_dict()
+        b64 = _result_to_base64(result)
+        d["result_image"] = b64
+        return JSONResponse(d)
+    except Exception as e:
+        return JSONResponse({'success': False, 'error': str(e)}, status_code=500)
+
+
+@app.post("/api/photo/pro-bilateral-adjust")
+async def api_pro_bilateral_adjust(request: Request):
+    """Ajuste bilateral grid (InstantRetouch CVPR 2026)."""
+    try:
+        from starlette.concurrency import run_in_threadpool
+        from tools.photo_editor import photo_editor
+        data = await request.json()
+        image_path = data.get('image_path', '')
+        exposure = data.get('exposure', 0.0)
+        contrast = data.get('contrast', 0.2)
+        saturation = data.get('saturation', 0.1)
+        temperature = data.get('temperature', 0.0)
+        if not image_path or not os.path.exists(image_path):
+            return JSONResponse({'success': False, 'error': 'Imagem nao encontrada'}, status_code=400)
+        result = await run_in_threadpool(photo_editor.pro_bilateral_adjust, image_path, exposure,
+                                          contrast, saturation, temperature)
+        d = result.to_dict()
+        b64 = _result_to_base64(result)
+        d["result_image"] = b64
+        return JSONResponse(d)
+    except Exception as e:
+        return JSONResponse({'success': False, 'error': str(e)}, status_code=500)
+
+
+@app.post("/api/photo/pro-sharpen")
+async def api_pro_sharpen(request: Request):
+    """Nitidez profissional (Unsharp Mask)."""
+    try:
+        from starlette.concurrency import run_in_threadpool
+        from tools.photo_editor import photo_editor
+        data = await request.json()
+        image_path = data.get('image_path', '')
+        amount = data.get('amount', 1.0)
+        radius = data.get('radius', 1.0)
+        threshold = data.get('threshold', 0)
+        if not image_path or not os.path.exists(image_path):
+            return JSONResponse({'success': False, 'error': 'Imagem nao encontrada'}, status_code=400)
+        result = await run_in_threadpool(photo_editor.pro_sharpen, image_path, amount, radius, threshold)
+        d = result.to_dict()
+        b64 = _result_to_base64(result)
+        d["result_image"] = b64
+        return JSONResponse(d)
+    except Exception as e:
+        return JSONResponse({'success': False, 'error': str(e)}, status_code=500)
+
+
+@app.post("/api/photo/ai-edit")
+async def api_photo_ai_edit(request: Request):
+    """AI-powered natural language photo editing."""
+    from starlette.concurrency import run_in_threadpool
+    import base64 as _b64
+    data = await request.json()
+    prompt = data.get('prompt', '').strip()
+    image_b64 = data.get('image', '')
+
+    if not prompt:
+        return JSONResponse({"error": "Nenhum prompt fornecido", "success": False}, status_code=400)
+    if not image_b64:
+        return JSONResponse({"error": "Nenhuma imagem fornecida", "success": False}, status_code=400)
+
+    try:
+        header, encoded = image_b64.split(',', 1)
+        img_data = _b64.b64decode(encoded)
+    except Exception:
+        return JSONResponse({"error": "Formato de imagem invalido", "success": False}, status_code=400)
+
+    tmp = os.path.join(UPLOAD_FOLDER, f"_tmp_ai_{int(time.time())}.jpg")
+    with open(tmp, 'wb') as f:
+        f.write(img_data)
+    try:
+        from tools.ai_photo_agent import ai_photo_agent
+        result = await run_in_threadpool(ai_photo_agent.smart_edit, tmp, prompt)
+        if result.get('success'):
+            return JSONResponse(result)
+        result_image = result.get('result_image')
+        if not result_image and os.path.exists(result.get('output_path', '')):
+            with open(result['output_path'], 'rb') as f:
+                ext = os.path.splitext(result['output_path'])[1].lower()
+                mime = {'png': 'image/png', 'webp': 'image/webp', 'bmp': 'image/bmp'}.get(ext, 'image/jpeg')
+                result_image = f"data:{mime};base64," + _b64.b64encode(f.read()).decode()
+        return JSONResponse({
+            "success": True,
+            "result_image": result_image or image_b64,
+            "description": result.get('description', ''),
+            "operations_count": len(result.get('plan', {}).get('operations', [])),
+            "analysis": result.get('analysis', {}),
+        })
+    except Exception as e:
+        logger.error("AI photo edit error: %s", str(e))
+        return JSONResponse({"error": str(e), "success": False}, status_code=500)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 # ── Document Generation ───────────────────────────────────────
 @app.post("/api/documents/generate-test")
 async def api_generate_test(request: Request):
@@ -2727,6 +3024,154 @@ def _dashboard_broadcaster():
                     asyncio.run_coroutine_threadsafe(sio.emit('live_fable5_update', fable5_data), _loop)
         except Exception:
             logger.warning("except Exception suppressed", exc_info=True)
+
+
+# ═══ Video Generator API ══════════════════════════════════════
+
+@app.get("/api/video/transitions")
+async def api_video_transitions():
+    from tools.video_generator import video_generator
+    return JSONResponse(video_generator.get_available_transitions())
+
+
+@app.get("/api/video/aspect-ratios")
+async def api_video_aspect_ratios():
+    from tools.video_generator import video_generator
+    return JSONResponse(video_generator.get_available_aspect_ratios())
+
+
+@app.post("/api/video/create")
+async def api_video_create(request: Request):
+    """Create video from photos with transitions and effects."""
+    from starlette.concurrency import run_in_threadpool
+    from tools.video_generator import video_generator, TransitionType, AspectRatio
+    data = await request.json()
+    image_paths = data.get('image_paths', [])
+    output_name = data.get('output_name', 'slideshow')
+    duration_per_photo = float(data.get('duration_per_photo', 3.0))
+    transition_name = data.get('transition', 'DISSOLVE')
+    transition_duration = float(data.get('transition_duration', 0.8))
+    aspect_name = data.get('aspect_ratio', 'LANDSCAPE_16_9')
+    ken_burns = data.get('ken_burns', True)
+    bg_music_path = data.get('bg_music_path')
+    fps = int(data.get('fps', 30))
+
+    if not image_paths:
+        return JSONResponse({'success': False, 'error': 'Nenhuma imagem fornecida'}, status_code=400)
+
+    valid_paths = [p for p in image_paths if os.path.exists(p)]
+    if not valid_paths:
+        return JSONResponse({'success': False, 'error': 'Nenhuma imagem valida encontrada'}, status_code=400)
+
+    try:
+        transition = TransitionType[transition_name.upper()]
+    except KeyError:
+        transition = TransitionType.DISSOLVE
+
+    try:
+        aspect = AspectRatio[aspect_name.upper()]
+    except KeyError:
+        aspect = AspectRatio.LANDSCAPE_16_9
+
+    result = await run_in_threadpool(
+        video_generator.create_video_from_photos,
+        valid_paths, output_name, duration_per_photo,
+        transition, transition_duration, aspect,
+        ken_burns, bg_music_path, 0.3, fps
+    )
+
+    if result:
+        return JSONResponse({
+            'success': True,
+            'video_path': result,
+            'video_url': f'/uploads/videos/{os.path.basename(result)}'
+        })
+    return JSONResponse({'success': False, 'error': 'Falha ao criar video'}, status_code=500)
+
+
+@app.post("/api/video/reel")
+async def api_video_reel(request: Request):
+    """Create vertical reel (9:16) from photos."""
+    from starlette.concurrency import run_in_threadpool
+    from tools.video_generator import video_generator
+    data = await request.json()
+    image_paths = data.get('image_paths', [])
+    output_name = data.get('output_name', 'reel')
+    duration_per_photo = float(data.get('duration_per_photo', 2.0))
+    bg_music_path = data.get('bg_music_path')
+
+    if not image_paths:
+        return JSONResponse({'success': False, 'error': 'Nenhuma imagem fornecida'}, status_code=400)
+
+    valid_paths = [p for p in image_paths if os.path.exists(p)]
+    if not valid_paths:
+        return JSONResponse({'success': False, 'error': 'Nenhuma imagem valida'}, status_code=400)
+
+    result = await run_in_threadpool(
+        video_generator.create_reel,
+        valid_paths, output_name, duration_per_photo, bg_music_path
+    )
+
+    if result:
+        return JSONResponse({
+            'success': True,
+            'video_path': result,
+            'video_url': f'/uploads/videos/{os.path.basename(result)}'
+        })
+    return JSONResponse({'success': False, 'error': 'Falha ao criar reel'}, status_code=500)
+
+
+@app.post("/api/video/from-photo")
+async def api_video_from_photo(request: Request):
+    """Create video from single photo with Ken Burns effect."""
+    from starlette.concurrency import run_in_threadpool
+    from tools.video_generator import video_generator, AspectRatio
+    data = await request.json()
+    image_path = data.get('image_path', '')
+    output_name = data.get('output_name', 'photo_video')
+    duration = float(data.get('duration', 5.0))
+    effect = data.get('effect', 'ken_burns')
+    aspect_name = data.get('aspect_ratio', 'LANDSCAPE_16_9')
+
+    if not image_path or not os.path.exists(image_path):
+        return JSONResponse({'success': False, 'error': 'Imagem nao encontrada'}, status_code=400)
+
+    try:
+        aspect = AspectRatio[aspect_name.upper()]
+    except KeyError:
+        aspect = AspectRatio.LANDSCAPE_16_9
+
+    result = await run_in_threadpool(
+        video_generator.create_from_single_photo,
+        image_path, output_name, duration, effect, aspect
+    )
+
+    if result:
+        return JSONResponse({
+            'success': True,
+            'video_path': result,
+            'video_url': f'/uploads/videos/{os.path.basename(result)}'
+        })
+    return JSONResponse({'success': False, 'error': 'Falha ao criar video'}, status_code=500)
+
+
+@app.get("/api/video/list")
+async def api_video_list():
+    """List generated videos."""
+    video_dir = os.path.join(os.getcwd(), "uploads", "videos")
+    if not os.path.exists(video_dir):
+        return JSONResponse([])
+    videos = []
+    for f in sorted(os.listdir(video_dir), reverse=True):
+        if f.endswith(('.mp4', '.webm', '.avi')):
+            fpath = os.path.join(video_dir, f)
+            videos.append({
+                'name': f,
+                'path': fpath,
+                'url': f'/uploads/videos/{f}',
+                'size': os.path.getsize(fpath),
+            })
+    return JSONResponse(videos)
 
 
 # ═══ Startup ══════════════════════════════════════════════════

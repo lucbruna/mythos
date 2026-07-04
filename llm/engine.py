@@ -18,140 +18,39 @@ from dataclasses import dataclass, field
 from core import config
 from tools.tools import call_tool, get_tools_schema, TOOLS
 from core.learning import learning
-from llm.llm_router import router as llm_router
-from llm.model_router import router as model_router
 from core.message_bus import agent_bus
-from core.self_modifier import self_modifier
 from memory.memory_vector import memory_store
+from core.self_modifier import self_modifier
 from core.plugin_loader import plugin_loader
 from core.online_manager import online
 from core.cache_manager import cache
-from core.personal_profile import profile
-from core.log_manager import log_manager
 from core.security import security
 from core.rag_pipeline import rag_pipeline
 from core.llm_intelligence import llm_intelligence, detect_task_type
-from core.collaborative_pipeline import collaborative_pipeline
 from core.function_calling import function_calling
 from core.prompt_cache import prompt_cache
-from core.async_pipeline import async_pipeline
-from core.mcp_client import mcp_client
 from core.episodic_memory import episodic_memory
 from core.tool_cache import tool_cache, ToolType
-from llm.mcp_server import mcp_server, MCPRequest
-from llm.dynamic_router import dynamic_router
-from core.adversarial_agent import adversarial_agent
+from core.adaptive_context import adaptive_context
 from core.self_verification import self_verification
 from core.sandbox_manager import sandbox_manager
-from core.adaptive_context import adaptive_context
-from core.structured_output import structured_output, StructuredResult
-from core.evaluations import eval_framework, EvalCase
 from core.cognition import cognition
 from core.tool_discovery import tool_discovery
 from core.adaptive_reasoning import adaptive_reasoning
 from core.project_rules import project_rules
+from core.adversarial_agent import adversarial_agent
+from core.collaborative_pipeline import collaborative_pipeline
+from llm.llm_router import router as llm_router
+from llm.model_router import router as model_router
 
-# ─── Novos Sistemas Estratégicos (Jul 2026) ────────────────
-from core.proactive_intelligence import proactive_engine
-from core.kairos_dreaming import kairos
-from core.autogenesis_evolution import autogenesis
-from core.stateful_session import stateful_session
-
-# ─── MoE + MLA (Sparse Activation & Latent Attention) ──────
-from core.moe_mla import moe_mla_engine, MoEMLAEngine, MoEConfig, MLAConfig, MoEStrategy
-
-# ─── Ring Attention + YaRN (Long Context) ──────────────────
-from core.long_context import long_context_engine, LongContextEngine, LongContextConfig
-
-# ─── Constitutional AI + RLAIF Pipeline ────────────────────
-from core.constitutional_ai import constitution
-from core.rlaif_pipeline import rlaif_pipeline, RLAIFPipeline
-
-# ─── HippoRAG 2 + MemGraphRAG (Enhanced Memory) ────────────
-from core.memory_llm import hippo_rag, HippoRAG2Engine
-
-# ─── MemoryLLM + Zep (Long-term Memory) ───────────────────
-from core.memory_llm import memory_llm, zep_engine, MemoryLLMEngine, ZepEngine
-
-# ─── Agentic RAG (ReAct + Planning) ───────────────────────
-from core.agentic_rag import agentic_rag, AgenticRAG
-
-# ─── Inference Optimizer (Flash-Decoding, PagedAttention, Chunked Prefill) ──
-from core.inference_optimizer import inference_optimizer, InferenceOptimizer
-
-# ─── Multi-Token Prediction (MTP) ─────────────────────────
-from core.speculative_decoding import speculative_decoder, SpeculativeDecoder, SpeculativeAlgorithm
-
-# ─── Test-Time Scaling + DeepSeek-R1 RL Reasoning ──────────
-from core.test_time_scaling import test_time_scaling, DeepReasoningEngine
-
-# ─── Coding Agent Intelligence (Claude Code + Codex + Gemini CLI + Aider) ──
-from core.coding_agent_intelligence import (
-    IntegratedCodingAgent,
-    AgentSwarm,
-    ParallelToolExecutor,
-    TwoStageSafetyClassifier,
-    RepoMap,
-    ReActLoop,
-    LintTestReflection,
-    agent_swarm,
-    parallel_executor,
-    safety_classifier_2stage,
-    react_loop,
-    lint_test_reflection,
-)
-
-# ─── Coding Agent Evolution (Continue + Devon + Claude Code Analysis + Cursor Guide) ──
-from core.coding_agent_evolution import (
-    CodingAgentEvolution,
-    ThreeTierHierarchy,
-    EventSourcedCommunication,
-    Scratchpad,
-    VirtualEditor,
-    SixTierCompaction,
-    ContextBudget,
-    YOLOWithHooks,
-    PhaseBasedModelSwitching,
-    ConversationHygiene,
-    three_tier_hierarchy,
-    event_communication,
-    virtual_editor,
-    six_tier_compactor,
-    context_budget,
-    yolo_hooks,
-    phase_model_switching,
-    conversation_hygiene,
-)
-
-# ─── Coding Agent Master (All 30 Repos) ──
-from core.coding_agent_master import (
-    MasterAgentOrchestrator,
-    Agent,
-    AgentConfig,
-    HandoffManager,
-    ThreeLayerGuardrails,
-    SelfEditingMemory,
-    ReWOOPlanner,
-    FlowDSL,
-    Signature,
-    EventSourcedSession,
-    master_orchestrator,
-)
-
-# ─── Knowledge Base (Pré-treinado) ──
-from core.knowledge_loader import knowledge_base, KnowledgeBase
-
-# ─── Framework Integration (10 frameworks: CrewAI, Mem0, DSPy, PydanticAI, SmolAgents, OpenAI-Agents, Agno, LangGraph, Letta, Google ADK) ──
-from core.framework_integrator import framework_integrator, FrameworkIntegrator
-
-# ─── CrewAI Pre-configured Agents ──
-from core.crewai_agents import crewai_agents, CrewAIAgents
-
-# ─── DSPy Signatures & Modules ──
-from core.dspy_signatures import dspy_modules, DSPyModules
-
-# ─── SmolAgents Code Generation ──
-from core.smolagents_integration import smolagents_manager, SmolAgentsManager
+# ─── Lazy-loaded systems (imported inside __init__ to speed startup) ──
+# core.moe_mla, core.long_context, core.constitutional_ai, core.rlaif_pipeline,
+# core.memory_llm, core.agentic_rag, core.inference_optimizer, core.speculative_decoding,
+# core.test_time_scaling, core.coding_agent_intelligence, core.coding_agent_evolution,
+# core.coding_agent_master, core.knowledge_loader, core.framework_integrator,
+# core.crewai_agents, core.dspy_signatures, core.smolagents_integration,
+# core.proactive_intelligence, core.kairos_dreaming, core.autogenesis_evolution,
+# core.stateful_session, llm.llm_router, llm.mcp_server, llm.dynamic_router
 
 # Lazy agent imports - avoid 1.6s startup penalty
 # Agents are imported inside _init_agents() only when needed
@@ -282,7 +181,7 @@ class LLMEngine:
                 try:
                     self.model.create_completion("warmup", max_tokens=1, temperature=0.0)
                 except Exception:
-                    _logger.warning("except Exception suppressed", exc_info=True)
+                    _logger.warning("Model warm-up failed (non-critical), continuing", exc_info=True)
                 self._warm = True
 
             self.model_path = model_path
@@ -698,7 +597,12 @@ class ConversationManager:
         self._lock = threading.RLock()  # RLock para evitar deadlock
         self.messages: list[Message] = []
         self.max_history = max_history
-        self._base_system_prompt = config.SYSTEM_PROMPT
+        # Escolhe prompt base conforme tamanho do modelo
+        if config.USE_LIGHT_PROMPT:
+            self._base_system_prompt = config.SYSTEM_PROMPT_LIGHT
+            _logger.info("Usando SYSTEM_PROMPT_LIGHT (modelo pequeno detectado)")
+        else:
+            self._base_system_prompt = config.SYSTEM_PROMPT
         self._tokenizer = None
         self.use_episodic = use_episodic_memory
         self._episodic_memory = None
@@ -708,6 +612,8 @@ class ConversationManager:
         self._cached_learned_ctx = ""
         self._cache_time = 0
         self._cache_ttl = 5  # rebuild every 5 messages
+        self._cached_system_prompt = ""
+        self._system_prompt_counter = 0
 
     def _get_episodic_memory(self):
         if self._episodic_memory is None and self.use_episodic:
@@ -718,8 +624,39 @@ class ConversationManager:
                 self._episodic_memory = False
         return self._episodic_memory if self._episodic_memory is not False else None
 
+    def _get_stateful_session(self):
+        if not hasattr(self, '_stateful_session') or self._stateful_session is None:
+            try:
+                from core.stateful_session import stateful_session
+                self._stateful_session = stateful_session
+            except ImportError:
+                self._stateful_session = None
+        return self._stateful_session
+
+    def _get_kairos(self):
+        if not hasattr(self, '_kairos') or self._kairos is None:
+            try:
+                from core.kairos_dreaming import kairos
+                self._kairos = kairos
+            except ImportError:
+                self._kairos = None
+        return self._kairos
+
+    def _get_proactive_engine(self):
+        if not hasattr(self, '_proactive_engine') or self._proactive_engine is None:
+            try:
+                from core.proactive_intelligence import proactive_engine
+                self._proactive_engine = proactive_engine
+            except ImportError:
+                self._proactive_engine = None
+        return self._proactive_engine
+
     @property
     def system_prompt(self) -> str:
+        self._system_prompt_counter += 1
+        if self._cached_system_prompt and self._system_prompt_counter % self._cache_ttl != 1:
+            return self._cached_system_prompt
+
         parts = [self._base_system_prompt]
 
         # ═══ Project Rules (AGENTS.md) - inject coding standards, test commands, etc. ═══
@@ -739,7 +676,7 @@ class ConversationManager:
                 if rules_block:
                     parts.append(f"## Project Rules (AGENTS.md):\n{chr(10).join('- ' + l for l in rules_block)}")
         except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
+            _logger.warning("project_rules.load_rules() failed, skipping rules injection", exc_info=True)
 
         # Use cache for expensive calls, refresh periodically
         if len(self.messages) % self._cache_ttl == 1 or not self._cached_episodic_ctx:
@@ -775,7 +712,7 @@ class ConversationManager:
             parts.append(f"\n## Personalidade:\n{ai_personality.get_system_prompt_suffix()}")
             parts.append(f"\n## Tom e Estilo:\n{prompt_suffix}")
         except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
+            _logger.warning("personality/prompt_templates injection failed, skipping", exc_info=True)
 
         # Reflexão de interações anteriores (lições aprendidas)
         try:
@@ -784,7 +721,7 @@ class ConversationManager:
             if ref_ctx:
                 parts.append(f"\n{ref_ctx}")
         except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
+            _logger.warning("reflection_loop.get_reflection_context() failed, skipping", exc_info=True)
 
         # Adaptive Context: histórico comprimido de segmentos antigos
         if config.ADAPTIVE_CONTEXT_ENABLED:
@@ -794,33 +731,35 @@ class ConversationManager:
                 if relevant:
                     parts.append("## Histórico Relevante Comprimido:\n" + "\n".join(relevant[:500] for relevant in relevant))
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("adaptive_context.get_relevant_history() failed, skipping", exc_info=True)
 
         # ═══ NOVO: Contexto Stateful (projetos, preferências, decisões) ═══
         try:
-            stateful_ctx = stateful_session.get_canonical_context_block()
+            stateful_ctx = self._get_stateful_session().get_canonical_context_block()
             if stateful_ctx:
                 parts.append(stateful_ctx)
         except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
+            _logger.warning("stateful_session.get_canonical_context_block() failed, skipping", exc_info=True)
 
         # ═══ NOVO: Insights do Kairos (sonho noturno) ═══
         try:
-            kairos_ctx = kairos.get_insights_context()
+            kairos_ctx = self._get_kairos().get_insights_context()
             if kairos_ctx:
                 parts.append(kairos_ctx)
         except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
+            _logger.warning("kairos.get_insights_context() failed, skipping", exc_info=True)
 
         # ═══ NOVO: Adaptação proativa aos padrões do usuário ═══
         try:
-            proactive_ctx = proactive_engine.get_user_context_adaptation()
+            proactive_ctx = self._get_proactive_engine().get_user_context_adaptation()
             if proactive_ctx:
                 parts.append(proactive_ctx)
         except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
+            _logger.warning("proactive_engine.get_user_context_adaptation() failed, skipping", exc_info=True)
 
-        return "\n\n".join(parts)
+        result = "\n\n".join(parts)
+        self._cached_system_prompt = result
+        return result
 
     def add_user_message(self, content: str):
         with self._lock:
@@ -832,16 +771,9 @@ class ConversationManager:
             try:
                 adaptive_context.add_segment(content, segment_type="conversation", relevance=1.0)
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
-        # ═══ NOVO: Stateful + Kairos tracking ═══
-        try:
-            stateful_session.record_interaction("user", content)
-        except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
-        try:
-            kairos.record_conversation()
-        except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("adaptive_context.add_segment() failed in add_user_message", exc_info=True)
+        # ═══ Stateful + Kairos tracking (handled by AIAgent) ═══
+        pass
 
     def add_assistant_message(self, content: str):
         with self._lock:
@@ -853,12 +785,9 @@ class ConversationManager:
             try:
                 adaptive_context.add_segment(content, segment_type="conversation", relevance=1.0)
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
-        # ═══ NOVO: Stateful tracking ═══
-        try:
-            stateful_session.record_interaction("assistant", content)
-        except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("adaptive_context.add_segment() failed in add_assistant_message", exc_info=True)
+        # ═══ Stateful tracking (handled by AIAgent) ═══
+        pass
 
     def add_tool_result(self, tool_name: str, result: str):
         with self._lock:
@@ -875,7 +804,7 @@ class ConversationManager:
             try:
                 em.add_to_working(content, agent=agent, task_type=task_type)
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("episodic_memory.add_to_working() failed", exc_info=True)
 
     def _estimate_tokens(self, text: str) -> int:
         """Estimate token count (~4 chars per token for Portuguese). Fast, no external deps."""
@@ -967,7 +896,7 @@ class ConversationManager:
             try:
                 em.clear_working()
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("episodic_memory.clear_working() failed", exc_info=True)
 
     def _trim(self):
         if len(self.messages) > self.max_history:
@@ -1048,48 +977,69 @@ def parse_tool_calls(text: str) -> list:
     pattern1 = r'```(\w+)\s*\n(.*?)\n```'
     for match in re.finditer(pattern1, text, re.DOTALL):
         tool_name = match.group(1)
+        raw = match.group(2).strip()
+        if not raw:
+            _logger.warning("Tool '%s' format 1: empty JSON params, skipping", tool_name)
+            continue
         try:
-            params = json.loads(match.group(2))
+            params = json.loads(raw)
             if tool_name in TOOLS:
                 calls.append({"tool": tool_name, "params": params})
         except json.JSONDecodeError:
-            _logger.warning("except json.JSONDecodeError suppressed", exc_info=True)
+            _logger.warning("Tool '%s' format 1: invalid JSON (%.150s)", tool_name, raw)
 
     # Format 2: <tool name="x">{json}</tool>
     pattern2 = r'<tool\s+name="(\w+)">(.*?)</tool>'
     for match in re.finditer(pattern2, text, re.DOTALL):
         tool_name = match.group(1)
+        raw = match.group(2).strip()
+        if not raw:
+            _logger.warning("Tool '%s' format 2: empty JSON params, skipping", tool_name)
+            continue
         try:
-            params = json.loads(match.group(2))
+            params = json.loads(raw)
             if tool_name in TOOLS:
                 calls.append({"tool": tool_name, "params": params})
         except json.JSONDecodeError:
-            _logger.warning("except json.JSONDecodeError suppressed", exc_info=True)
+            _logger.warning("Tool '%s' format 2: invalid JSON (%.150s)", tool_name, raw)
 
     # Format 3: <tool_call>{"name":"x","arguments":{...}}</tool_call>
     pattern3 = r'<tool_call>(.*?)</tool_call>'
     for match in re.finditer(pattern3, text, re.DOTALL):
+        raw = match.group(1).strip()
+        if not raw:
+            _logger.warning("Tool format 3: empty content, skipping")
+            continue
         try:
-            data = json.loads(match.group(1))
+            data = json.loads(raw)
             tool_name = data.get("name", "")
             arguments = data.get("arguments", {})
             if isinstance(arguments, str):
-                arguments = json.loads(arguments)
+                arg_raw = arguments.strip()
+                if not arg_raw:
+                    _logger.warning("Tool '%s' format 3: empty arguments string, using empty dict", tool_name)
+                    arguments = {}
+                else:
+                    arguments = json.loads(arg_raw)
             if tool_name in TOOLS:
                 calls.append({"tool": tool_name, "params": arguments})
         except (json.JSONDecodeError, TypeError):
-            _logger.warning("except (json.JSONDecodeError, TypeError) suppressed", exc_info=True)
+            _logger.warning("Tool format 3: invalid JSON (%.150s)", raw)
 
     # Format 4: [TOOL: tool_name] {json}
     pattern4 = r'\[TOOL:\s*(\w+)\]\s*(\{.*?\})'
     for match in re.finditer(pattern4, text, re.DOTALL):
         tool_name = match.group(1)
+        raw = match.group(2).strip()
+        if not raw:
+            _logger.warning("Tool '%s' format 4: empty JSON params, skipping", tool_name)
+            continue
         try:
-            params = json.loads(match.group(2))
+            params = json.loads(raw)
             if tool_name in TOOLS:
                 calls.append({"tool": tool_name, "params": params})
         except json.JSONDecodeError:
-            _logger.warning("except json.JSONDecodeError suppressed", exc_info=True)
+            _logger.warning("Tool '%s' format 4: invalid JSON (%.150s)", tool_name, raw)
 
     return calls
 
@@ -1120,73 +1070,184 @@ class AIAgent:
         self._sleep_threshold = getattr(config, 'MEMORY_SLEEP_INTERVAL', 20)
 
         # ─── Multi-Agent System ───────────────────────────────
-        self.multi_agent_mode = False
+        self.multi_agent_mode = True
         self.orchestrator = None
         self._agents_initialized = False
         self.agents = {}
-        self.llm_router = llm_router
+        self.llm_router = None  # lazy init
         self.memory_store = memory_store
         self.self_modifier = self_modifier
         self.plugin_loader = plugin_loader
         # ─── Fable 5 Systems ────────────────────────────────────
         self.episodic_memory = episodic_memory
         self.tool_cache = tool_cache
+        self.mcp_server = None  # lazy init
+        self.dynamic_router = None  # lazy init
+
+        # ─── Lazy-init all heavy systems (imported on demand) ──
+        self._init_lazy_systems()
+
+        # ─── Conecta Function Calling Engine ao LLM ─────────────
+        function_calling.set_llm(self.llm)
+
+        # ─── Modelo rapido 0.6B para saudações (lazy-load) ─────
+        self._fast_llm = None
+
+        # ─── Auto-load local model (deferred) ────────────────
+        # Skip local model loading if in cloud mode (uses Groq/Gemini instead)
+        inference_backend = getattr(config, 'INFERENCE_BACKEND', 'auto')
+        myt_mode = os.environ.get('MYTHOS_MODE', 'auto')
+        
+        if inference_backend == "cloud" or myt_mode == "cloud":
+            _logger.info("Modo CLOUD ativo - pulando carregamento de modelo local")
+            _logger.info("Usando Groq/Gemini para inferência (muito mais rápido!)")
+        else:
+            local_path = getattr(config, 'LOCAL_MODEL_PATH', '')
+            if local_path and os.path.exists(local_path):
+                def _deferred_load():
+                    try:
+                        _logger.info("Carregando modelo local: %s", os.path.basename(local_path))
+                        self.llm.load_model(local_path)
+                        if self.llm.loaded:
+                            _logger.info("Modelo local pronto! %s", os.path.basename(local_path))
+                            cognition.update_model_status(True)
+                            draft_path = getattr(config, 'FAST_MODEL_PATH', '')
+                            if draft_path and os.path.exists(draft_path):
+                                self.llm.load_draft_model(draft_path)
+                                cognition.update_model_status(True, is_fast=True)
+                    except Exception as e:
+                        _logger.error("Erro ao carregar modelo local: %s", e)
+                        cognition.handle_crash(e, "model_load")
+                threading.Thread(target=_deferred_load, daemon=True, name="model-loader").start()
+
+        # ═══ Register crash handler no cognition ═══
+        cognition.register_crash_handler(self._on_system_crash)
+        import atexit
+        atexit.register(cognition.shutdown)
+
+        # ═══ NOVO: Iniciar loops automáticos (Kairos + Autogenesis) ═══
+        try:
+            self._get_kairos().start_auto_dream_loop()
+            _logger.info("Kairos Dreaming System loop automatico iniciado")
+        except Exception:
+            _logger.warning("kairos.start_auto_dream_loop() failed", exc_info=True)
+        try:
+            self._get_autogenesis().start_auto_evolution_loop()
+            _logger.info("Autogenesis Evolution loop automatico iniciado")
+        except Exception:
+            _logger.warning("autogenesis.start_auto_evolution_loop() failed", exc_info=True)
+
+    # ─── Lazy system initializers (imported on demand, never at module level) ──
+
+    def _get_llm_router(self):
+        if self.llm_router is None:
+            from llm.llm_router import router as llm_router
+            self.llm_router = llm_router
+        return self.llm_router
+
+    def _get_mcp_server(self):
+        if self.mcp_server is None:
+            from llm.mcp_server import mcp_server
+            self.mcp_server = mcp_server
+        return self.mcp_server
+
+    def _get_dynamic_router(self):
+        if self.dynamic_router is None:
+            from llm.dynamic_router import dynamic_router
+            self.dynamic_router = dynamic_router
+        return self.dynamic_router
+
+    def _get_kairos(self):
+        if not hasattr(self, '_kairos') or self._kairos is None:
+            from core.kairos_dreaming import kairos
+            self._kairos = kairos
+        return self._kairos
+
+    def _get_autogenesis(self):
+        if not hasattr(self, '_autogenesis') or self._autogenesis is None:
+            from core.autogenesis_evolution import autogenesis
+            self._autogenesis = autogenesis
+        return self._autogenesis
+
+    def _get_proactive_engine(self):
+        if not hasattr(self, '_proactive_engine') or self._proactive_engine is None:
+            from core.proactive_intelligence import proactive_engine
+            self._proactive_engine = proactive_engine
+        return self._proactive_engine
+
+    def _get_stateful_session(self):
+        if not hasattr(self, '_stateful_session') or self._stateful_session is None:
+            from core.stateful_session import stateful_session
+            self._stateful_session = stateful_session
+        return self._stateful_session
+
+    def _init_lazy_systems(self):
+        """Initialize all heavy AI systems with lazy imports to avoid startup bottleneck."""
+        from llm.llm_router import router as llm_router
+        self.llm_router = llm_router
+        from llm.mcp_server import mcp_server
         self.mcp_server = mcp_server
+        from llm.dynamic_router import dynamic_router
         self.dynamic_router = dynamic_router
 
-        # ─── MoE + MLA Engine (Sparse Activation & Latent Attention) ──
+        from core.moe_mla import moe_mla_engine
         self.moe_mla = moe_mla_engine
         if config.MOE_ENABLED:
             _logger.info("MoE enabled: %d experts, top-%d", config.MOE_NUM_EXPERTS, config.MOE_TOP_K_EXPERTS)
         if config.MLA_ENABLED:
             _logger.info("MLA enabled: kv_lora_rank=%d", config.MLA_KV_LORA_RANK)
 
-        # ─── Ring Attention + YaRN (Long Context Engine) ──────
+        from core.long_context import long_context_engine
         self.long_context = long_context_engine
         _logger.info("LongContext: method=%s, max=%d tokens",
                      self.long_context.config.method.value,
                      self.long_context.config.max_context_length)
 
-        # ─── Constitutional AI + RLAIF Pipeline ──────────────
+        from core.constitutional_ai import constitution
+        from core.rlaif_pipeline import rlaif_pipeline
         self.constitutional_ai = constitution
         self.rlaif = rlaif_pipeline
         _logger.info("Constitutional AI + RLAIF initialized")
 
-        # ─── HippoRAG 2 + MemGraphRAG (Enhanced Memory) ─────
+        from core.memory_llm import hippo_rag, memory_llm, zep_engine
         self.hippo_rag = hippo_rag
-        _logger.info("HippoRAG 2 + MemGraphRAG initialized")
-
-        # ─── MemoryLLM + Zep (Long-term Memory) ─────────────
         self.memory_llm = memory_llm
         self.zep = zep_engine
-        _logger.info("MemoryLLM + Zep initialized")
+        _logger.info("HippoRAG 2 + MemoryLLM + Zep initialized")
 
-        # ─── Agentic RAG (ReAct + Planning) ─────────────────
+        from core.agentic_rag import agentic_rag
         self.agentic_rag = agentic_rag
         _logger.info("Agentic RAG initialized")
 
-        # ─── Inference Optimizer (Flash-Decoding, PagedAttention) ─────
+        from core.inference_optimizer import inference_optimizer
         self.inference_optimizer = inference_optimizer
         _logger.info("Inference Optimizer initialized")
 
-        # ─── Multi-Token Prediction (MTP) ───────────────────
+        from core.speculative_decoding import speculative_decoder
         self.speculative_decoder = speculative_decoder
         _logger.info("Multi-Token Prediction (MTP) initialized")
 
-        # ─── Test-Time Scaling + DeepSeek-R1 RL Reasoning ────
+        from core.test_time_scaling import test_time_scaling
         self.test_time_scaling = test_time_scaling
         _logger.info("Test-Time Scaling + DeepSeek-R1 RL Reasoning initialized")
 
-        # ─── Coding Agent Intelligence (Claude Code + Codex + Gemini CLI + Aider) ──
+        from core.coding_agent_intelligence import (
+            IntegratedCodingAgent, agent_swarm, parallel_executor,
+            safety_classifier_2stage, react_loop, lint_test_reflection,
+        )
         self.coding_agent = IntegratedCodingAgent(root_path=".")
         self.agent_swarm = agent_swarm
         self.parallel_executor = parallel_executor
         self.safety_classifier_2stage = safety_classifier_2stage
         self.react_loop = react_loop
         self.lint_test_reflection = lint_test_reflection
-        _logger.info("Coding Agent Intelligence initialized (Swarm + Parallel + Safety + ReAct + RepoMap)")
+        _logger.info("Coding Agent Intelligence initialized")
 
-        # ─── Coding Agent Evolution (Continue + Devon + Claude Code Analysis + Cursor Guide) ──
+        from core.coding_agent_evolution import (
+            CodingAgentEvolution, three_tier_hierarchy, event_communication,
+            virtual_editor, six_tier_compactor, context_budget, yolo_hooks,
+            phase_model_switching, conversation_hygiene,
+        )
         self.coding_evolution = CodingAgentEvolution(root_path=".")
         self.three_tier_hierarchy = three_tier_hierarchy
         self.event_communication = event_communication
@@ -1196,85 +1257,38 @@ class AIAgent:
         self.yolo_hooks = yolo_hooks
         self.phase_model_switching = phase_model_switching
         self.conversation_hygiene = conversation_hygiene
-        # Expose scratchpad from coding_evolution
         self.scratchpad = self.coding_evolution.scratchpad
-        _logger.info("Coding Agent Evolution initialized (3-Tier + Events + SCRATCHPAD + Compaction + YOLO+Hooks)")
+        _logger.info("Coding Agent Evolution initialized")
 
-        # ─── Coding Agent Master (All 30 Repos Combined) ──
+        from core.coding_agent_master import master_orchestrator
         self.master_orchestrator = master_orchestrator
-        _logger.info("Coding Agent Master initialized (30 repos: OpenAI Agents + Google ADK + LangGraph + CrewAI + SmolAgents + AutoGPT + Letta + ...)")
+        _logger.info("Coding Agent Master initialized")
 
-        # ─── Knowledge Base (Pré-treinado com inteligência) ──
+        from core.knowledge_loader import knowledge_base
         self.knowledge_base = knowledge_base
         self.knowledge_base.load_all()
         kb_stats = self.knowledge_base.get_stats()
         _logger.info("Knowledge Base loaded: %d code patterns, %d problems, %d Q&A, %d commands",
-                     kb_stats.get("code_patterns", 0),
-                     kb_stats.get("problems", 0),
-                     kb_stats.get("qa", 0),
-                     kb_stats.get("commands", 0))
+                     kb_stats.get("code_patterns", 0), kb_stats.get("problems", 0),
+                     kb_stats.get("qa", 0), kb_stats.get("commands", 0))
 
-        # ─── Framework Integration (7 frameworks instalados) ──
+        from core.framework_integrator import framework_integrator
         self.framework_integrator = framework_integrator
         fw_stats = self.framework_integrator.get_stats()
-        _logger.info("Framework Integrator: %d/%d frameworks available (%s)",
-                     fw_stats.get("available", 0),
-                     fw_stats.get("total_frameworks", 7),
-                     ", ".join(fw_stats.get("available_list", [])))
+        _logger.info("Framework Integrator: %d/%d frameworks available",
+                     fw_stats.get("available", 0), fw_stats.get("total_frameworks", 7))
 
-        # ─── CrewAI Pre-configured Agents ──
+        from core.crewai_agents import crewai_agents
         self.crewai_agents = crewai_agents
         _logger.info("CrewAI Agents: %s", self.crewai_agents.get_stats())
 
-        # ─── DSPy Signatures & Modules ──
+        from core.dspy_signatures import dspy_modules
         self.dspy_modules = dspy_modules
         _logger.info("DSPy Modules: %s", self.dspy_modules.get_stats())
 
-        # ─── SmolAgents Code Generation ──
+        from core.smolagents_integration import smolagents_manager
         self.smolagents = smolagents_manager
         _logger.info("SmolAgents: %s", self.smolagents.get_stats())
-
-        # ─── Conecta Function Calling Engine ao LLM ─────────────
-        function_calling.set_llm(self.llm)
-
-        # ─── Modelo rapido 0.6B para saudações (lazy-load) ─────
-        self._fast_llm = None
-
-        # ─── Auto-load local model (deferred) ────────────────
-        local_path = getattr(config, 'LOCAL_MODEL_PATH', '')
-        if local_path and os.path.exists(local_path):
-            def _deferred_load():
-                try:
-                    _logger.info("Carregando modelo local: %s", os.path.basename(local_path))
-                    self.llm.load_model(local_path)
-                    if self.llm.loaded:
-                        _logger.info("Modelo local pronto! %s", os.path.basename(local_path))
-                        cognition.update_model_status(True)
-                        draft_path = getattr(config, 'FAST_MODEL_PATH', '')
-                        if draft_path and os.path.exists(draft_path):
-                            self.llm.load_draft_model(draft_path)
-                            cognition.update_model_status(True, is_fast=True)
-                except Exception as e:
-                    _logger.error("Erro ao carregar modelo local: %s", e)
-                    cognition.handle_crash(e, "model_load")
-            threading.Thread(target=_deferred_load, daemon=True, name="model-loader").start()
-
-        # ═══ Register crash handler no cognition ═══
-        cognition.register_crash_handler(self._on_system_crash)
-        import atexit
-        atexit.register(cognition.shutdown)
-
-        # ═══ NOVO: Iniciar loops automáticos (Kairos + Autogenesis) ═══
-        try:
-            kairos.start_auto_dream_loop()
-            _logger.info("Kairos Dreaming System loop automatico iniciado")
-        except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
-        try:
-            autogenesis.start_auto_evolution_loop()
-            _logger.info("Autogenesis Evolution loop automatico iniciado")
-        except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
 
     def _ensure_agents(self):
         """Lazy-init agents only when first needed (not at import time)."""
@@ -1367,7 +1381,7 @@ class AIAgent:
                 if self.on_status:
                     self.on_status(msg)
         except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
+            _logger.warning("llm_intelligence layer initialization failed", exc_info=True)
 
     def _init_advanced_systems(self):
         self.memory_store.add(
@@ -1385,7 +1399,7 @@ class AIAgent:
                 if self.on_status:
                     self.on_status(msg)
         except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
+            _logger.warning("llm_router backends report failed in advanced systems init", exc_info=True)
 
     def _should_use_agents(self, user_input: str) -> bool:
         if not self.multi_agent_mode:
@@ -1452,7 +1466,7 @@ class AIAgent:
             try:
                 self.llm.unload_model()
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("Model unload after crash failed", exc_info=True)
 
     def _process_with_agents(self, user_input: str, rag_context: str = "") -> str:
         self._ensure_agents()
@@ -1559,7 +1573,7 @@ class AIAgent:
                     importance=0.7,
                 )
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("Failed to log multi-agent mission to memory_store", exc_info=True)
 
             response_parts.append(f"\n\n---")
             llm_info = llm_router.get_available_backends_report()
@@ -1577,6 +1591,60 @@ class AIAgent:
 
         return "\n".join(response_parts) if any(len(p) > 0 for p in response_parts) else str(result)
 
+
+    def _execute_text_tool_calls(self, text: str, tool_calls_log: list = None,
+                                  tool_results_log: list = None) -> str:
+        """Parse e executa tool calls do texto de resposta do LLM.
+        O LLM pode gerar texto contendo chamadas de ferramentas em formatos como:
+        - [TOOL: create_directory] {"path": "teste"}
+        - ```write_file\n{"path": "teste.txt", "content": "ola"}\n```
+        
+        Este metodo extrai e EXECUTA essas chamadas, retornando o texto
+        enriquecido com os resultados reais.
+        """
+        if not text:
+            return text
+        
+        parsed = parse_tool_calls(text)
+        if not parsed:
+            return text
+        
+        if tool_calls_log is None:
+            tool_calls_log = []
+        if tool_results_log is None:
+            tool_results_log = []
+        
+        results_lines = ["\n\n** Ferramentas executadas:**"]
+        for call in parsed:
+            tool_name = call["tool"]
+            params = call["params"]
+            try:
+                result = call_tool(tool_name, params)
+                result_str = json.dumps(result, ensure_ascii=False, indent=2)[:500]
+                results_lines.append("  - %s: Success" % tool_name)
+                tool_calls_log.append({"tool": tool_name, "params": params})
+                tool_results_log.append(result_str)
+                _logger.info("Tool executada do texto: %s com params=%s -> %s",
+                             tool_name, params, result.get("success", False))
+            except Exception as e:
+                err = str(e)[:200]
+                results_lines.append("  - %s: FAILED - %s" % (tool_name, err))
+                _logger.warning("Falha ao executar tool '%s' do texto: %s", tool_name, e)
+        
+        if len(results_lines) > 1:
+            enriched = text + "\n".join(results_lines)
+            # Update conversation history with enriched text
+            try:
+                if self.conversation and self.conversation.messages:
+                    for i in range(len(self.conversation.messages) - 1, -1, -1):
+                        if self.conversation.messages[i].role == "assistant" and self.conversation.messages[i].content == text:
+                            self.conversation.messages[i].content = enriched
+                            break
+            except Exception:
+                pass
+            return enriched
+        return text
+
     def _get_system_confidence(self, status: dict) -> str:
         agents = status.get("agents", {})
         confidences = []
@@ -1585,7 +1653,7 @@ class AIAgent:
             try:
                 confidences.append(float(c.replace("%", "")) / 100)
             except (ValueError, AttributeError):
-                _logger.warning("except (ValueError, AttributeError) suppressed", exc_info=True)
+                _logger.warning("Invalid confidence value in agent status, skipping", exc_info=True)
         if confidences:
             avg = sum(confidences) / len(confidences)
             return f"{avg:.0%}"
@@ -1684,7 +1752,7 @@ class AIAgent:
             if self.on_status:
                 self.on_status(" Memórias consolidadas!")
         except Exception as e:
-            _logger.warning("except Exception as e suppressed", exc_info=True)
+            _logger.warning("Memory consolidation sleep cycle failed: %s", e, exc_info=True)
 
     def _route_by_safety(self, user_input: str) -> Optional[str]:
         safety = self._classify_user_input_safety(user_input)
@@ -1781,9 +1849,9 @@ class AIAgent:
 
         # ═══ NOVO: Reset session counter proativo ═══
         try:
-            proactive_engine.new_session()
+            self._get_proactive_engine().new_session()
         except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
+            _logger.warning("proactive_engine.new_session() failed", exc_info=True)
 
         # ═══ 0. Constitutional check ═══
         constitution_check = self._check_constitution("user_input", user_input)
@@ -1805,7 +1873,7 @@ class AIAgent:
                 if safety_decision.level.value == "deny":
                     return f"Bloqueado pelo Safety Classifier: {safety_decision.reason}"
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("safety_classifier_2stage check failed", exc_info=True)
 
         # ═══ 0.3 Conversation Hygiene Check (Cursor Guide) ═══
         if getattr(config, 'CODING_EVOLUTION_HYGIENE_ENABLED', True):
@@ -1817,7 +1885,7 @@ class AIAgent:
                     self.scratchpad.clear()
                     self.context_budget.clear()
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("conversation_hygiene.check_drift() failed", exc_info=True)
 
         # ═══ 0.5 Memory sleep cycle ═══
         self._memory_sleep_cycle()
@@ -1872,6 +1940,9 @@ class AIAgent:
         )
         is_question = any(lower_in.startswith(s) or lower_in.startswith(s + ' ') for s in _question_starters)
         is_action = any(kw in lower_in.split() for kw in _action_keywords)
+        # Also check substring for verbs in any position (e.g. 'pode criar uma pasta')
+        if not is_action:
+            is_action = any(kw in lower_in for kw in _action_keywords)
         is_simple_query = (is_greeting or is_question) and not is_action
 
         # ═══ 3. Task type detection (fast, uses keyword matcher) ═══
@@ -1886,13 +1957,17 @@ class AIAgent:
                 self.on_status("MYTHOS AI...")
             # For greetings: minimal prompt, no RAG, no tools, direct LLM
             messages = [
-                {"role": "system", "content": config.SYSTEM_PROMPT},
+                {"role": "system", "content": config.SYSTEM_PROMPT_LIGHT if config.USE_LIGHT_PROMPT else config.SYSTEM_PROMPT},
                 {"role": "user", "content": user_input},
             ]
             final_response = self._fast_llm_response(messages)
             if final_response:
                 self.conversation.add_assistant_message(final_response)
                 # Minimal post-processing for greetings (no learning/eval)
+                # === Parse and execute tool calls from text response ===
+                final_response = self._execute_text_tool_calls(
+                    final_response, [], []
+                )
                 if self.on_response:
                     self.on_response(final_response)
                 return final_response
@@ -1923,7 +1998,7 @@ class AIAgent:
                     if rag_response.context and not rag_response.cache_hit:
                         rag_context = rag_response.context
                 except Exception:
-                    _logger.warning("except Exception suppressed", exc_info=True)
+                    _logger.warning("RAG pipeline retrieval failed", exc_info=True)
             _rag_done.set()
 
         def _run_ctx():
@@ -1931,14 +2006,14 @@ class AIAgent:
                 try:
                     adaptive_context.add_segment(text=user_input, segment_type="conversation", relevance=1.0)
                 except Exception:
-                    _logger.warning("except Exception suppressed", exc_info=True)
+                    _logger.warning("adaptive_context.add_segment() failed in process_message", exc_info=True)
             _ctx_done.set()
 
         def _run_online():
             try:
                 online.update_status()
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("online.update_status() failed", exc_info=True)
             _online_done.set()
 
         _threads = []
@@ -1952,7 +2027,8 @@ class AIAgent:
         # ═══ 6. Build messages (skip heavy system prompt for simple queries) ═══
         if is_simple_query:
             # Light system prompt for questions — avoid full personality/episodic rebuild
-            messages = [{"role": "system", "content": config.SYSTEM_PROMPT}]
+            # Usa prompt reduzido se modelo for pequeno
+            messages = [{"role": "system", "content": config.SYSTEM_PROMPT_LIGHT if config.USE_LIGHT_PROMPT else config.SYSTEM_PROMPT}]
             # Keep only last few messages for context
             recent = [m for m in self.conversation.messages if m.role in ('user', 'assistant')][-4:]
             for m in recent:
@@ -1977,7 +2053,7 @@ class AIAgent:
                     guidance_msg = {"role": "system", "content": f"## Guidance (Rules/Skills/Instructions):\n{guidance_ctx}"}
                     messages.insert(1, guidance_msg)
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("three_tier_hierarchy.get_context() failed", exc_info=True)
 
         # ═══ 7.6 Inject SCRATCHPAD Context (Devon) ═══
         if getattr(config, 'CODING_EVOLUTION_SCRATCHPAD_ENABLED', True):
@@ -1987,7 +2063,7 @@ class AIAgent:
                     scratchpad_msg = {"role": "system", "content": scratchpad_ctx}
                     messages.insert(1, scratchpad_msg)
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("scratchpad.get_context() failed", exc_info=True)
 
         # ═══ 7.7 Inject Knowledge Base Context (Pré-treinado) ═══
         try:
@@ -1996,7 +2072,7 @@ class AIAgent:
                 kb_msg = {"role": "system", "content": kb_ctx}
                 messages.insert(1, kb_msg)
         except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
+            _logger.warning("knowledge_base.get_context_for_query() failed", exc_info=True)
 
         # ═══ 8. Adaptive Reasoning: adjust compute based on task complexity ═══
         reasoning_profile = adaptive_reasoning.get_profile(
@@ -2111,7 +2187,7 @@ class AIAgent:
                         cached = self.tool_cache.get("tool_execution", cache_key)
                         if cached is not None:
                             return tool_name, tc, args, cached
-                        tool_result = call_tool(tool_name, **args)
+                        tool_result = call_tool(tool_name, args)
                         if tool_result.get("success"):
                             self.tool_cache.put("tool_execution", cache_key, tool_result, ttl=300)
                         return tool_name, tc, args, tool_result
@@ -2131,7 +2207,7 @@ class AIAgent:
                                 if self.on_tool_result:
                                     self.on_tool_result(tool_name, result_str)
                             except Exception as _e:
-                                _logger.warning("except Exception as _e suppressed", exc_info=True)
+                                _logger.warning("Parallel tool execution failed: %s", _e, exc_info=True)
 
                     # Add all results to messages in order
                     for tc in backend_calls:
@@ -2229,7 +2305,7 @@ class AIAgent:
                     if self.on_status:
                         self.on_status(f"Qualidade: {report.overall_score:.2f}")
                 except Exception:
-                    _logger.warning("except Exception suppressed", exc_info=True)
+                    _logger.warning("Auto-evaluation failed", exc_info=True)
 
         # ═══ NOVO: Análise proativa pós-resposta ═══
         if final_response and not is_simple_query:
@@ -2239,13 +2315,13 @@ class AIAgent:
                     "tools_used": [t.get("tool", "") for t in tool_calls_log],
                     "response_length": len(final_response),
                 }
-                proactive_engine.analyze_conversation(user_input, final_response, context)
+                self._get_proactive_engine().analyze_conversation(user_input, final_response, context)
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("Proactive conversation analysis failed", exc_info=True)
             try:
-                stateful_session.learn_preference(user_input)
+                self._get_stateful_session().learn_preference(user_input)
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("Stateful session preference learning failed", exc_info=True)
 
         # ═══ Update Scratchpad (Devon pattern) ═══
         if getattr(config, 'CODING_EVOLUTION_SCRATCHPAD_ENABLED', True):
@@ -2254,7 +2330,7 @@ class AIAgent:
                 if tool_calls_log:
                     self.scratchpad.add_finding(f"Used tools: {', '.join(t.get('tool', '') for t in tool_calls_log[:3])}")
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("Scratchpad note addition failed", exc_info=True)
 
         # ═══ Framework Integration: Mem0 long-term memory ═══
         if getattr(config, 'FRAMEWORK_MEM0_ENABLED', True) and final_response and not is_simple_query:
@@ -2264,15 +2340,19 @@ class AIAgent:
                     user_id=getattr(config, 'MEM0_USER_ID', 'mythos_default'),
                 )
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("Mem0 long-term memory add failed", exc_info=True)
 
         # ═══ Increment Conversation Hygiene Counter ═══
         if getattr(config, 'CODING_EVOLUTION_HYGIENE_ENABLED', True):
             try:
                 self.conversation_hygiene.increment_exchange()
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("Conversation hygiene counter increment failed", exc_info=True)
 
+        # === Parse and execute tool calls from text response ===
+        final_response = self._execute_text_tool_calls(
+            final_response, tool_calls_log, tool_results_log
+        )
         if self.on_response:
             self.on_response(final_response)
         return final_response
@@ -2299,7 +2379,7 @@ class AIAgent:
                     if collected:
                         return self.llm._ensure_portuguese(self.llm._strip_think(collected))
                 except Exception:
-                    _logger.warning("except Exception suppressed", exc_info=True)
+                    _logger.warning("Quick response streaming failed (router backend)", exc_info=True)
             # Try local model streaming
             if self.llm.loaded:
                 try:
@@ -2313,7 +2393,7 @@ class AIAgent:
                     if collected:
                         return self.llm._ensure_portuguese(self.llm._strip_think(collected))
                 except Exception:
-                    _logger.warning("except Exception suppressed", exc_info=True)
+                    _logger.warning("Quick response streaming failed (local model)", exc_info=True)
         # Non-streaming fallback
         best = llm_router.get_best_backend(self._current_task_type)
         if best and best != "local":
@@ -2324,16 +2404,22 @@ class AIAgent:
                 if result and "Nenhum modelo" not in result:
                     return result
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("Quick response router chat failed", exc_info=True)
         if self.llm.loaded:
             try:
                 return self.llm.chat(messages, max_tokens=config.MODEL_QUICK_MAX_TOKENS)
             except Exception:
-                _logger.warning("except Exception suppressed", exc_info=True)
+                _logger.warning("Quick response local model chat failed", exc_info=True)
         return ""
 
     def _get_fast_llm(self):
         """Lazy-load 0.6B model for quick responses."""
+        # Skip local model loading if in cloud mode
+        inference_backend = getattr(config, 'INFERENCE_BACKEND', 'auto')
+        myt_mode = os.environ.get('MYTHOS_MODE', 'auto')
+        if inference_backend == "cloud" or myt_mode == "cloud":
+            return None
+            
         if self._fast_llm is not None:
             return self._fast_llm
         try:
@@ -2357,26 +2443,31 @@ class AIAgent:
         """
         max_tok = config.MODEL_QUICK_MAX_TOKENS
 
-        # Try 0.6B fast model first
-        fast = self._get_fast_llm()
-        if fast:
-            if self.on_status:
-                self.on_status("Gerando resposta rapida...")
-            try:
-                collected = ""
-                for token in fast(
-                    messages, max_tokens=max_tok, temperature=config.MODEL_TEMPERATURE,
-                    stream=True,
-                ):
-                    chunk = token["choices"][0]["text"] if isinstance(token, dict) else str(token)
-                    collected += chunk
-                    self.on_token(chunk)
-                if collected:
-                    response = self.llm._ensure_portuguese(self.llm._strip_think(collected))
-                    self.conversation.add_assistant_message(response)
-                    return response
-            except Exception as e:
-                _logger.warning("Fast model fallback: %s", e)
+        # In cloud mode, skip local models entirely - go straight to cloud
+        inference_backend = getattr(config, 'INFERENCE_BACKEND', 'auto')
+        myt_mode = os.environ.get('MYTHOS_MODE', 'auto')
+        
+        if inference_backend != "cloud" and myt_mode != "cloud":
+            # Try 0.6B fast model first (only in local mode)
+            fast = self._get_fast_llm()
+            if fast:
+                if self.on_status:
+                    self.on_status("Gerando resposta rapida...")
+                try:
+                    collected = ""
+                    for token in fast(
+                        messages, max_tokens=max_tok, temperature=config.MODEL_TEMPERATURE,
+                        stream=True,
+                    ):
+                        chunk = token["choices"][0]["text"] if isinstance(token, dict) else str(token)
+                        collected += chunk
+                        self.on_token(chunk)
+                    if collected:
+                        response = self.llm._ensure_portuguese(self.llm._strip_think(collected))
+                        self.conversation.add_assistant_message(response)
+                        return response
+                except Exception as e:
+                    _logger.warning("Fast model fallback: %s", e)
 
         stream_backend = llm_router.get_best_backend(self._current_task_type)
         if stream_backend and stream_backend != "local":
@@ -2699,7 +2790,7 @@ class AIAgent:
             if hasattr(self, 'orchestrator') and self.orchestrator:
                 base["orchestrator"] = self.orchestrator.get_system_status()
         except Exception:
-            _logger.warning("except Exception suppressed", exc_info=True)
+            _logger.warning("System status orchestrator call failed", exc_info=True)
 
         return base
 

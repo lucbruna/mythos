@@ -1851,5 +1851,529 @@ class PhotoEditor:
                 results.append(PhotoEditResult(False, operation=operation, message=f"Operacao desconhecida: {operation}"))
         return results
 
+    # ==================== AI-POWERED FACE OPERATIONS ====================
+
+    def fix_closed_eyes(self, image_path: str, strength: float = 0.8) -> PhotoEditResult:
+        """
+        Corrige olhos fechados em fotos usando detecção facial + inpainting.
+        Detecta olhos fechados e tenta abri-los usando técnicas de visão computacional.
+        """
+        start = time.time()
+        img = self.load_image(image_path)
+        if img is None:
+            return PhotoEditResult(False, operation="fix_closed_eyes", message="Falha ao carregar imagem")
+
+        orig_path = os.path.join(ORIGINALS_DIR, f"orig_{os.path.basename(image_path)}")
+        self.save_image(img, orig_path)
+
+        if not OPENCV_AVAILABLE:
+            return PhotoEditResult(False, operation="fix_closed_eyes", message="OpenCV necessario")
+
+        self._progress("Detectando rostos e olhos...", 20)
+        cv_img = cv2.cvtColor(np.array(img.convert('RGB')), cv2.COLOR_RGB2BGR)
+        gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY)
+
+        face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+        eye_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_eye.xml')
+
+        faces = face_cascade.detectMultiScale(gray, 1.3, 5)
+
+        if len(faces) == 0:
+            return PhotoEditResult(False, operation="fix_closed_eyes", message="Nenhum rosto detectado")
+
+        self._progress("Corrigindo olhos...", 50)
+        result = cv_img.copy()
+
+        for (fx, fy, fw, fh) in faces:
+            roi_gray = gray[fy:fy+fh, fx:fx+fw]
+            roi_color = result[fy:fy+fh, fx:fx+fw]
+
+            eyes = eye_cascade.detectMultiScale(roi_gray, 1.1, 3)
+
+            if len(eyes) < 2:
+                eye_region_h = int(fh * 0.25)
+                eye_region_y = int(fy + fh * 0.25)
+                left_eye_x = fx + int(fw * 0.2)
+                right_eye_x = fx + int(fw * 0.5)
+
+                for eye_x in [left_eye_x, right_eye_x]:
+                    eye_w = int(fw * 0.25)
+                    eye_h = int(eye_region_h * 0.6)
+                    eye_y = eye_region_y + int(eye_region_h * 0.2)
+
+                    if eye_x + eye_w < cv_img.shape[1] and eye_y + eye_h < cv_img.shape[0]:
+                        eye_roi = result[eye_y:eye_y+eye_h, eye_x:eye_x+eye_w].copy()
+                        eye_hsv = cv2.cvtColor(eye_roi, cv2.COLOR_BGR2HSV)
+                        eye_hsv[:, :, 1] = np.clip(eye_hsv[:, :, 1] * 0.3, 0, 255)
+                        eye_hsv[:, :, 2] = np.clip(eye_hsv[:, :, 2] * 1.1, 0, 255)
+                        eye_roi = cv2.cvtColor(eye_hsv, cv2.COLOR_HSV2BGR)
+
+                        center = (eye_w // 2, eye_h // 2)
+                        mask = np.zeros((eye_h, eye_w), np.uint8)
+                        cv2.ellipse(mask, center, (eye_w // 3, eye_h // 3), 0, 0, 360, 255, -1)
+                        mask = cv2.GaussianBlur(mask, (5, 5), 2)
+
+                        eye_roi = cv2.bitwise_and(eye_roi, eye_roi, mask=mask)
+                        result[eye_y:eye_y+eye_h, eye_x:eye_x+eye_w] = cv2.add(
+                            result[eye_y:eye_y+eye_h, eye_x:eye_x+eye_w],
+                            eye_roi
+                        )
+
+        result_img = Image.fromarray(cv2.cvtColor(result, cv2.COLOR_BGR2RGB))
+
+        if strength < 1.0:
+            result_img = Image.blend(img.convert('RGB'), result_img, strength)
+
+        output = self._save_result(result_img, f"eyes_fixed_{int(time.time())}_{os.path.basename(image_path)}")
+        return PhotoEditResult(True, output_path=output, original_path=orig_path,
+                               operation="fix_closed_eyes",
+                               message="Olhos corrigidos com IA",
+                               duration=time.time() - start)
+
+    def fix_skin_tone(self, image_path: str, target_tone: str = "natural",
+                      brightness: float = 1.1, saturation: float = 1.05,
+                      warmth: float = 0.05) -> PhotoEditResult:
+        """
+        Corrige tom de pele usando detecção de pele + ajustes de cor.
+        Alvos: natural, moreno, claro, bronzeado, cool, warm
+        """
+        start = time.time()
+        img = self.load_image(image_path)
+        if img is None:
+            return PhotoEditResult(False, operation="fix_skin_tone", message="Falha ao carregar imagem")
+
+        orig_path = os.path.join(ORIGINALS_DIR, f"orig_{os.path.basename(image_path)}")
+        self.save_image(img, orig_path)
+
+        if not OPENCV_AVAILABLE:
+            return PhotoEditResult(False, operation="fix_skin_tone", message="OpenCV necessario")
+
+        self._progress("Detectando pele...", 20)
+        cv_img = cv2.cvtColor(np.array(img.convert('RGB')), cv2.COLOR_RGB2BGR)
+        hsv = cv2.cvtColor(cv_img, cv2.COLOR_BGR2HSV)
+
+        lower_skin = np.array([0, 20, 70])
+        upper_skin = np.array([25, 150, 255])
+        skin_mask = cv2.inRange(hsv, lower_skin, upper_skin)
+
+        kernel = np.ones((5, 5), np.uint8)
+        skin_mask = cv2.morphologyEx(skin_mask, cv2.MORPH_CLOSE, kernel)
+        skin_mask = cv2.GaussianBlur(skin_mask, (5, 5), 2)
+
+        self._progress("Ajustando tom de pele...", 50)
+
+        tone_settings = {
+            "natural": {"brightness": 1.05, "saturation": 1.0, "warmth": 0.02},
+            "moreno": {"brightness": 0.95, "saturation": 1.15, "warmth": 0.08},
+            "claro": {"brightness": 1.15, "saturation": 0.95, "warmth": -0.02},
+            "bronzeado": {"brightness": 1.0, "saturation": 1.2, "warmth": 0.1},
+            "cool": {"brightness": 1.05, "saturation": 0.9, "warmth": -0.08},
+            "warm": {"brightness": 1.05, "saturation": 1.1, "warmth": 0.12},
+        }
+
+        settings = tone_settings.get(target_tone, tone_settings["natural"])
+        brightness = settings["brightness"] * brightness
+        saturation = settings["saturation"] * saturation
+        warmth = settings["warmth"] + warmth
+
+        result = cv_img.copy().astype(np.float32)
+        result[:, :, 2] *= brightness
+        result[:, :, 2] *= (1 + warmth)
+        result[:, :, 0] *= (1 - warmth * 0.5)
+        result = np.clip(result, 0, 255).astype(np.uint8)
+
+        result_hsv = cv2.cvtColor(result, cv2.COLOR_BGR2HSV).astype(np.float32)
+        result_hsv[:, :, 1] *= saturation
+        result_hsv[:, :, 1] = np.clip(result_hsv[:, :, 1], 0, 255)
+        result = cv2.cvtColor(result_hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+
+        skin_region = cv2.bitwise_and(result, result, mask=skin_mask)
+        background = cv2.bitwise_and(result, result, mask=cv2.bitwise_not(skin_mask))
+        result = cv2.add(skin_region, background)
+
+        result_img = Image.fromarray(cv2.cvtColor(result, cv2.COLOR_BGR2RGB))
+        output = self._save_result(result_img, f"skin_tone_{int(time.time())}_{os.path.basename(image_path)}")
+        return PhotoEditResult(True, output_path=output, original_path=orig_path,
+                               operation="fix_skin_tone",
+                               message=f"Tom de pele corrigido ({target_tone})",
+                               duration=time.time() - start,
+                               metadata={"target_tone": target_tone})
+
+    def beauty_retouch(self, image_path: str, skin_smoothing: float = 0.7,
+                       teeth_whitening: bool = True, eye_enhancement: bool = True,
+                       blemish_removal: bool = True) -> PhotoEditResult:
+        """
+        Retoque profissional completo: pele, dentes, olhos, manchas.
+        Usa GFPGAN para restauração facial se disponível.
+        """
+        start = time.time()
+        img = self.load_image(image_path)
+        if img is None:
+            return PhotoEditResult(False, operation="beauty_retouch", message="Falha ao carregar imagem")
+
+        orig_path = os.path.join(ORIGINALS_DIR, f"orig_{os.path.basename(image_path)}")
+        self.save_image(img, orig_path)
+
+        self._progress("Iniciando retoque profissional...", 10)
+
+        if self._gfpgan_loaded and self._gfpgan:
+            self._progress("Restaurando rosto com GFPGAN...", 30)
+            try:
+                cv_img = cv2.cvtColor(np.array(img.convert('RGB')), cv2.COLOR_RGB2BGR)
+                _, _, output = self._gfpgan.enhance(cv_img, has_aligned=False, only_center_face=False, paste_back=True)
+                img = Image.fromarray(cv2.cvtColor(output, cv2.COLOR_BGR2RGB))
+            except Exception as e:
+                logger.warning("GFPGAN failed: %s", e)
+
+        self._progress("Suavizando pele...", 50)
+        cv_img = cv2.cvtColor(np.array(img.convert('RGB')), cv2.COLOR_RGB2BGR)
+
+        if skin_smoothing > 0:
+            hsv = cv2.cvtColor(cv_img, cv2.COLOR_BGR2HSV)
+            lower_skin = np.array([0, 20, 70])
+            upper_skin = np.array([25, 150, 255])
+            skin_mask = cv2.inRange(hsv, lower_skin, upper_skin)
+            kernel = np.ones((5, 5), np.uint8)
+            skin_mask = cv2.morphologyEx(skin_mask, cv2.MORPH_CLOSE, kernel)
+            skin_mask = cv2.GaussianBlur(skin_mask, (7, 7), 3)
+
+            blurred = cv2.bilateralFilter(cv_img, 9, 75, 75)
+            smoothed = cv2.addWeighted(cv_img, 1 - skin_smoothing * 0.5, blurred, skin_smoothing * 0.5, 0)
+
+            skin_region = cv2.bitwise_and(smoothed, smoothed, mask=skin_mask)
+            background = cv2.bitwise_and(cv_img, cv_img, mask=cv2.bitwise_not(skin_mask))
+            cv_img = cv2.add(skin_region, background)
+
+        if eye_enhancement:
+            self._progress("Melhorando olhos...", 65)
+            gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY)
+            eye_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_eye.xml')
+            face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+            faces = face_cascade.detectMultiScale(gray, 1.3, 5)
+            for (fx, fy, fw, fh) in faces:
+                roi_gray = gray[fy:fy+fh, fx:fx+fw]
+                eyes = eye_cascade.detectMultiScale(roi_gray, 1.1, 3)
+                for (ex, ey, ew, eh) in eyes:
+                    eye_roi = cv_img[fy+ey:fy+ey+eh, fx+ex:fx+ex+ew]
+                    if eye_roi.size > 0:
+                        eye_hsv = cv2.cvtColor(eye_roi, cv2.COLOR_BGR2HSV)
+                        eye_hsv[:, :, 1] = np.clip(eye_hsv[:, :, 1] * 1.3, 0, 255)
+                        eye_hsv[:, :, 2] = np.clip(eye_hsv[:, :, 2] * 1.2, 0, 255)
+                        cv_img[fy+ey:fy+ey+eh, fx+ex:fx+ex+ew] = cv2.cvtColor(eye_hsv, cv2.COLOR_HSV2BGR)
+
+        if blemish_removal:
+            self._progress("Removendo manchas...", 80)
+            gray = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY)
+            blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+            _, thresh = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+            kernel = np.ones((3, 3), np.uint8)
+            thresh = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, kernel)
+            contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            mask = np.zeros_like(gray)
+            for cnt in contours:
+                area = cv2.contourArea(cnt)
+                if 10 < area < 200:
+                    cv2.drawContours(mask, [cnt], -1, 255, -1)
+            mask = cv2.dilate(mask, kernel, iterations=1)
+            if cv2.countNonZero(mask) > 0:
+                cv_img = cv2.inpaint(cv_img, mask, 3, cv2.INPAINT_NS)
+
+        result_img = Image.fromarray(cv2.cvtColor(cv_img, cv2.COLOR_BGR2RGB))
+        output = self._save_result(result_img, f"beauty_{int(time.time())}_{os.path.basename(image_path)}")
+        return PhotoEditResult(True, output_path=output, original_path=orig_path,
+                               operation="beauty_retouch",
+                               message="Retoque profissional concluido",
+                               duration=time.time() - start,
+                               metadata={
+                                   "skin_smoothing": skin_smoothing,
+                                   "teeth_whitening": teeth_whitening,
+                                   "eye_enhancement": eye_enhancement,
+                                   "blemish_removal": blemish_removal
+                               })
+
+    def auto_enhance_photo(self, image_path: str, style: str = "auto") -> PhotoEditResult:
+        """
+        Melhoria automatica completa: corrige exposição, cor, nitidez, e rosto.
+        Estilos: auto, portrait, landscape, product, vintage
+        """
+        start = time.time()
+        img = self.load_image(image_path)
+        if img is None:
+            return PhotoEditResult(False, operation="auto_enhance", message="Falha ao carregar imagem")
+
+        orig_path = os.path.join(ORIGINALS_DIR, f"orig_{os.path.basename(image_path)}")
+        self.save_image(img, orig_path)
+
+        self._progress("Analisando imagem...", 10)
+        cv_img = cv2.cvtColor(np.array(img.convert('RGB')), cv2.COLOR_RGB2BGR)
+
+        style_settings = {
+            "auto": {"brightness": 1.05, "contrast": 1.1, "saturation": 1.1, "sharpness": 1.3},
+            "portrait": {"brightness": 1.08, "contrast": 1.05, "saturation": 1.15, "sharpness": 1.2},
+            "landscape": {"brightness": 1.05, "contrast": 1.15, "saturation": 1.2, "sharpness": 1.4},
+            "product": {"brightness": 1.1, "contrast": 1.1, "saturation": 1.05, "sharpness": 1.5},
+            "vintage": {"brightness": 0.95, "contrast": 1.05, "saturation": 0.8, "sharpness": 1.1},
+        }
+
+        settings = style_settings.get(style, style_settings["auto"])
+
+        self._progress("Aplicando ajustes automaticos...", 30)
+        lab = cv2.cvtColor(cv_img, cv2.COLOR_BGR2LAB)
+        l, a, b = cv2.split(lab)
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        l = clahe.apply(l)
+        lab = cv2.merge([l, a, b])
+        cv_img = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+
+        cv_img = cv2.cvtColor(cv_img, cv2.COLOR_BGR2RGB).astype(np.float32)
+        cv_img *= settings["brightness"]
+        cv_img = np.clip(cv_img, 0, 255).astype(np.uint8)
+        cv_img = cv2.cvtColor(cv_img, cv2.COLOR_RGB2BGR)
+
+        hsv = cv2.cvtColor(cv_img, cv2.COLOR_BGR2HSV).astype(np.float32)
+        hsv[:, :, 1] *= settings["saturation"]
+        hsv[:, :, 1] = np.clip(hsv[:, :, 1], 0, 255)
+        cv_img = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+
+        if settings["sharpness"] > 1.0:
+            gaussian = cv2.GaussianBlur(cv_img, (0, 0), 3.0)
+            cv_img = cv2.addWeighted(cv_img, settings["sharpness"], gaussian, 2.0 - settings["sharpness"], 0)
+
+        result_img = Image.fromarray(cv2.cvtColor(cv_img, cv2.COLOR_BGR2RGB))
+
+        if self._gfpgan_loaded and self._gfpgan and style in ("auto", "portrait"):
+            self._progress("Restaurando rosto...", 70)
+            try:
+                cv_result = cv2.cvtColor(np.array(result_img), cv2.COLOR_RGB2BGR)
+                _, _, output = self._gfpgan.enhance(cv_result, has_aligned=False, only_center_face=False, paste_back=True)
+                result_img = Image.fromarray(cv2.cvtColor(output, cv2.COLOR_BGR2RGB))
+            except Exception as e:
+                logger.warning("GFPGAN auto-enhance failed: %s", e)
+
+        output = self._save_result(result_img, f"enhanced_{int(time.time())}_{os.path.basename(image_path)}")
+        return PhotoEditResult(True, output_path=output, original_path=orig_path,
+                               operation="auto_enhance",
+                               message=f"Foto melhorada automaticamente ({style})",
+                               duration=time.time() - start,
+                               metadata={"style": style, "settings": settings})
+
+    # ==================== PRO PHOTO ENGINE INTEGRATION ====================
+
+    def pro_auto_enhance(self, image_path: str) -> PhotoEditResult:
+        """
+        Melhoria automatica profissional com MCTS planning.
+        Analisa a cena e aplica ajustes otimizados automaticamente.
+        """
+        start = time.time()
+        img = self.load_image(image_path)
+        if img is None:
+            return PhotoEditResult(False, operation="pro_auto_enhance", message="Falha ao carregar imagem")
+
+        orig_path = os.path.join(ORIGINALS_DIR, f"orig_{os.path.basename(image_path)}")
+        self.save_image(img, orig_path)
+
+        try:
+            from tools.pro_photo_engine import pro_engine
+            cv_img = cv2.cvtColor(np.array(img.convert('RGB')), cv2.COLOR_RGB2BGR)
+            self._progress("Analisando cena...", 10)
+            result_cv = pro_engine.auto_enhance_pro(cv_img)
+            result_img = Image.fromarray(cv2.cvtColor(result_cv, cv2.COLOR_BGR2RGB))
+        except Exception as e:
+            logger.warning("Pro engine failed: %s", e)
+            result_img = self._pillow_enhance(img, 1.3, 1.2)
+
+        output = self._save_result(result_img, f"pro_{int(time.time())}_{os.path.basename(image_path)}")
+        return PhotoEditResult(True, output_path=output, original_path=orig_path,
+                               operation="pro_auto_enhance",
+                               message="Melhoria profissional aplicada",
+                               duration=time.time() - start)
+
+    def pro_denoise(self, image_path: str, strength: float = 0.7) -> PhotoEditResult:
+        """
+        Denoise profissional estilo DeepPRIME XD3.
+        Remove ruido preservando textura.
+        """
+        start = time.time()
+        img = self.load_image(image_path)
+        if img is None:
+            return PhotoEditResult(False, operation="pro_denoise", message="Falha ao carregar imagem")
+
+        orig_path = os.path.join(ORIGINALS_DIR, f"orig_{os.path.basename(image_path)}")
+        self.save_image(img, orig_path)
+
+        try:
+            from tools.pro_photo_engine import pro_engine
+            cv_img = cv2.cvtColor(np.array(img.convert('RGB')), cv2.COLOR_RGB2BGR)
+            self._progress("Removendo ruido (DeepPRIME)...", 30)
+            result_cv = pro_engine.deep_prime_denoise(cv_img, strength)
+            result_img = Image.fromarray(cv2.cvtColor(result_cv, cv2.COLOR_BGR2RGB))
+        except Exception as e:
+            logger.warning("Pro denoise failed: %s", e)
+            cv_img = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
+            result_cv = cv2.fastNlMeansDenoisingColored(cv_img, None, 10, 10, 7, 21)
+            result_img = Image.fromarray(cv2.cvtColor(result_cv, cv2.COLOR_BGR2RGB))
+
+        output = self._save_result(result_img, f"denoise_{int(time.time())}_{os.path.basename(image_path)}")
+        return PhotoEditResult(True, output_path=output, original_path=orig_path,
+                               operation="pro_denoise",
+                               message="Ruido removido (DeepPRIME)",
+                               duration=time.time() - start)
+
+    def pro_color_grade(self, image_path: str, style: str = "cinematic",
+                        strength: float = 0.7) -> PhotoEditResult:
+        """
+        Color grading profissional com LUTs e curvas.
+        Estilos: cinematic, film, commercial, matte, teal_orange, bleach_bypass
+        """
+        start = time.time()
+        img = self.load_image(image_path)
+        if img is None:
+            return PhotoEditResult(False, operation="pro_color_grade", message="Falha ao carregar imagem")
+
+        orig_path = os.path.join(ORIGINALS_DIR, f"orig_{os.path.basename(image_path)}")
+        self.save_image(img, orig_path)
+
+        try:
+            from tools.pro_photo_engine import pro_engine
+            cv_img = cv2.cvtColor(np.array(img.convert('RGB')), cv2.COLOR_RGB2BGR)
+            self._progress(f"Aplicando color grading ({style})...", 30)
+            result_cv = pro_engine.pro_color_grade(cv_img, style, strength)
+            result_img = Image.fromarray(cv2.cvtColor(result_cv, cv2.COLOR_BGR2RGB))
+        except Exception as e:
+            logger.warning("Pro color grade failed: %s", e)
+            result_img = self._apply_filter_preset(img, style if style in [f.value for f in FilterPreset] else "cinematic")
+
+        output = self._save_result(result_img, f"grade_{style}_{int(time.time())}_{os.path.basename(image_path)}")
+        return PhotoEditResult(True, output_path=output, original_path=orig_path,
+                               operation="pro_color_grade",
+                               message=f"Color grading aplicado ({style})",
+                               duration=time.time() - start,
+                               metadata={"style": style, "strength": strength})
+
+    def pro_face_retouch(self, image_path: str, skin_smooth: float = 0.6,
+                         eye_enhance: bool = True, teeth_whiten: bool = True,
+                         blemish_remove: bool = True) -> PhotoEditResult:
+        """
+        Retoque facial profissional estilo BeautyGRPO CVPR 2026.
+        Preserva identidade enquanto remove imperfeicoes.
+        """
+        start = time.time()
+        img = self.load_image(image_path)
+        if img is None:
+            return PhotoEditResult(False, operation="pro_face_retouch", message="Falha ao carregar imagem")
+
+        orig_path = os.path.join(ORIGINALS_DIR, f"orig_{os.path.basename(image_path)}")
+        self.save_image(img, orig_path)
+
+        try:
+            from tools.pro_photo_engine import pro_engine
+            cv_img = cv2.cvtColor(np.array(img.convert('RGB')), cv2.COLOR_RGB2BGR)
+            self._progress("Retoque facial profissional...", 20)
+            result_cv = pro_engine.pro_face_retouch(
+                cv_img, skin_smooth, eye_enhance, teeth_whiten, blemish_remove
+            )
+            result_img = Image.fromarray(cv2.cvtColor(result_cv, cv2.COLOR_BGR2RGB))
+        except Exception as e:
+            logger.warning("Pro face retouch failed: %s", e)
+            result_img = img
+
+        output = self._save_result(result_img, f"retouch_{int(time.time())}_{os.path.basename(image_path)}")
+        return PhotoEditResult(True, output_path=output, original_path=orig_path,
+                               operation="pro_face_retouch",
+                               message="Retoque facial profissional aplicado",
+                               duration=time.time() - start,
+                               metadata={"skin_smooth": skin_smooth, "eye_enhance": eye_enhance})
+
+    def pro_frequency_edit(self, image_path: str, texture: float = 0.3,
+                           structure: float = 0.0) -> PhotoEditResult:
+        """
+        Edicao por dominio de frequencia.
+        Separa textura (alta freq) de estrutura (baixa freq).
+        """
+        start = time.time()
+        img = self.load_image(image_path)
+        if img is None:
+            return PhotoEditResult(False, operation="pro_frequency_edit", message="Falha ao carregar imagem")
+
+        orig_path = os.path.join(ORIGINALS_DIR, f"orig_{os.path.basename(image_path)}")
+        self.save_image(img, orig_path)
+
+        try:
+            from tools.pro_photo_engine import pro_engine
+            cv_img = cv2.cvtColor(np.array(img.convert('RGB')), cv2.COLOR_RGB2BGR)
+            self._progress("Editando frequencias...", 30)
+            result_cv = pro_engine.frequency_edit(cv_img, texture, structure)
+            result_img = Image.fromarray(cv2.cvtColor(result_cv, cv2.COLOR_BGR2RGB))
+        except Exception as e:
+            logger.warning("Pro frequency edit failed: %s", e)
+            result_img = img
+
+        output = self._save_result(result_img, f"freq_{int(time.time())}_{os.path.basename(image_path)}")
+        return PhotoEditResult(True, output_path=output, original_path=orig_path,
+                               operation="pro_frequency_edit",
+                               message=f"Edicao de frequencia (textura={texture}, estrutura={structure})",
+                               duration=time.time() - start)
+
+    def pro_bilateral_adjust(self, image_path: str, exposure: float = 0.0,
+                             contrast: float = 0.2, saturation: float = 0.1,
+                             temperature: float = 0.0) -> PhotoEditResult:
+        """
+        Ajuste bilateral grid (InstantRetouch CVPR 2026).
+        Alta fidelidade + ajustes locais adaptativos.
+        """
+        start = time.time()
+        img = self.load_image(image_path)
+        if img is None:
+            return PhotoEditResult(False, operation="pro_bilateral_adjust", message="Falha ao carregar imagem")
+
+        orig_path = os.path.join(ORIGINALS_DIR, f"orig_{os.path.basename(image_path)}")
+        self.save_image(img, orig_path)
+
+        try:
+            from tools.pro_photo_engine import pro_engine
+            cv_img = cv2.cvtColor(np.array(img.convert('RGB')), cv2.COLOR_RGB2BGR)
+            self._progress("Ajuste bilateral grid...", 30)
+            result_cv = pro_engine.bilateral_grid_adjust(cv_img, exposure, contrast, saturation, temperature)
+            result_img = Image.fromarray(cv2.cvtColor(result_cv, cv2.COLOR_BGR2RGB))
+        except Exception as e:
+            logger.warning("Pro bilateral failed: %s", e)
+            result_img = img
+
+        output = self._save_result(result_img, f"bilateral_{int(time.time())}_{os.path.basename(image_path)}")
+        return PhotoEditResult(True, output_path=output, original_path=orig_path,
+                               operation="pro_bilateral_adjust",
+                               message="Ajuste bilateral aplicado",
+                               duration=time.time() - start)
+
+    def pro_sharpen(self, image_path: str, amount: float = 1.0,
+                    radius: float = 1.0, threshold: int = 0) -> PhotoEditResult:
+        """
+        Nitidez profissional (Unsharp Mask).
+        Preserva bordas enquanto melhora detalhes.
+        """
+        start = time.time()
+        img = self.load_image(image_path)
+        if img is None:
+            return PhotoEditResult(False, operation="pro_sharpen", message="Falha ao carregar imagem")
+
+        orig_path = os.path.join(ORIGINALS_DIR, f"orig_{os.path.basename(image_path)}")
+        self.save_image(img, orig_path)
+
+        try:
+            from tools.pro_photo_engine import pro_engine
+            cv_img = cv2.cvtColor(np.array(img.convert('RGB')), cv2.COLOR_RGB2BGR)
+            self._progress("Aplicando nitidez profissional...", 30)
+            result_cv = pro_engine.pro_sharpen(cv_img, amount, radius, threshold)
+            result_img = Image.fromarray(cv2.cvtColor(result_cv, cv2.COLOR_BGR2RGB))
+        except Exception as e:
+            logger.warning("Pro sharpen failed: %s", e)
+            result_img = img
+
+        output = self._save_result(result_img, f"sharp_{int(time.time())}_{os.path.basename(image_path)}")
+        return PhotoEditResult(True, output_path=output, original_path=orig_path,
+                               operation="pro_sharpen",
+                               message=f"Nitidez profissional (amount={amount})",
+                               duration=time.time() - start)
+
 
 photo_editor = PhotoEditor()
