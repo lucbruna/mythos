@@ -135,11 +135,11 @@ def voice_speak(text: str) -> str:
 
 TOOL_5 = {
     "name": "ler_arquivo",
-    "description": "Le o conteudo de um arquivo no sistema. Parametro 'path' e obrigatorio.",
+    "description": "Le o conteudo de um arquivo no sistema. Aceita caminho absoluto C:\\.... Parametro 'path' e obrigatorio.",
     "parameters": {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Caminho absoluto do arquivo"}
+            "path": {"type": "string", "description": "Caminho COMPLETO do arquivo. Ex: C:\\Users\\SeuNome\\documento.txt"}
         },
         "required": ["path"],
     },
@@ -148,6 +148,7 @@ TOOL_5 = {
 
 def read_file(path: str) -> str:
     try:
+        path = _normalize_path(path)
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             content = f.read()
         return content
@@ -157,12 +158,12 @@ def read_file(path: str) -> str:
 
 TOOL_6 = {
     "name": "escrever_arquivo",
-    "description": "Escreve conteudo em um arquivo no sistema. Parametros 'path' e 'content' sao obrigatorios.",
+    "description": "Escreve conteudo em um arquivo no sistema. Cria pastas intermediarias se necessario. Aceita caminhos absolutos C:\\... ou D:\\... Parametros 'path' e 'content' obrigatorios.",
     "parameters": {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Caminho absoluto do arquivo"},
-            "content": {"type": "string", "description": "Conteudo a escrever"},
+            "path": {"type": "string", "description": "Caminho COMPLETO do arquivo. Ex: C:\\Users\\SeuNome\\projeto\\index.html  ou  D:\\site\\index.html"},
+            "content": {"type": "string", "description": "Conteudo completo a escrever no arquivo"},
         },
         "required": ["path", "content"],
     },
@@ -171,6 +172,7 @@ TOOL_6 = {
 
 def write_file(path: str, content: str) -> str:
     try:
+        path = _normalize_path(path)
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)
@@ -181,11 +183,11 @@ def write_file(path: str, content: str) -> str:
 
 TOOL_7 = {
     "name": "listar_diretorio",
-    "description": "Lista arquivos e pastas em um diretorio. Parametro 'path' e obrigatorio.",
+    "description": "Lista arquivos e pastas em um diretorio. Aceita caminho absoluto C:\\... ou D:\\... Parametro 'path' obrigatorio.",
     "parameters": {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Caminho do diretorio"}
+            "path": {"type": "string", "description": "Caminho COMPLETO do diretorio. Ex: C:\\Users\\SeuNome\\projeto  ou  D:\\"}
         },
         "required": ["path"],
     },
@@ -194,6 +196,7 @@ TOOL_7 = {
 
 def list_directory(path: str = ".") -> str:
     try:
+        path = _normalize_path(path)
         items = []
         for name in os.listdir(path):
             full = os.path.join(path, name)
@@ -918,13 +921,28 @@ def get_lyrics_alt(artista: str, musica: str) -> str:
 
 # ─── FILESYSTEM TOOLS (Complete FS Agent) ──────────────────────
 
+def _normalize_path(path: str) -> str:
+    if not path:
+        return path
+    path = path.strip().strip('"').strip("'")
+    if os.name == 'nt':
+        path = path.replace('/', '\\')
+        if len(path) >= 2 and path[1] == ':' and path[0].islower():
+            path = path[0].upper() + path[1:]
+    else:
+        path = path.replace('\\', '/')
+    path = os.path.expanduser(path)
+    path = os.path.expandvars(path)
+    return path
+
+
 TOOL_MKDIR = {
     "name": "criar_pasta",
-    "description": "Cria uma pasta (diretorio) no sistema. Cria pastas intermediarias automaticamente. Parametro 'path' obrigatorio.",
+    "description": "Cria uma pasta (diretorio) no sistema. Aceita QUALQUER caminho absoluto: C:\\projetos, D:\\workspace, C:/Users/fulano, /home/user, etc. Cria pastas intermediarias automaticamente. Parametro 'path' obrigatorio.",
     "parameters": {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Caminho completo da pasta a criar (ex: C:\\Users\\BUD ou /home/user/projeto)"}
+            "path": {"type": "string", "description": "Caminho COMPLETO da pasta a criar. Use C:\\ ou D:\\ no Windows. Ex: C:\\Users\\SeuNome\\projeto  ou  D:\\workspace\\meu-app"}
         },
         "required": ["path"],
     },
@@ -933,19 +951,23 @@ TOOL_MKDIR = {
 
 def criar_pasta(path: str) -> str:
     try:
+        path = _normalize_path(path)
         os.makedirs(path, exist_ok=True)
         return f"Pasta criada com sucesso: {path}"
     except Exception as e:
-        return f"Erro ao criar pasta: {e}"
+        erro = str(e)
+        if "Access is denied" in erro or "permiss" in erro.lower() or "denied" in erro.lower():
+            return f"Erro ao criar pasta {path}: Acesso negado. Execute o terminal como Administrador ou escolha outro local (ex: C:\\Users\\SeuNome\\Desktop)"
+        return f"Erro ao criar pasta: {erro}"
 
 
 TOOL_DELETE = {
     "name": "apagar",
-    "description": "Apaga um arquivo ou pasta inteira (recursivamente). Parametro 'path' obrigatorio. Use com cuidado.",
+    "description": "Apaga um arquivo ou pasta inteira (recursivamente). Aceita caminho absoluto C:\\... Parametro 'path' obrigatorio. Use com cuidado.",
     "parameters": {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Caminho do arquivo ou pasta a apagar"}
+            "path": {"type": "string", "description": "Caminho COMPLETO do arquivo ou pasta. Ex: C:\\Users\\SeuNome\\projeto\\node_modules"}
         },
         "required": ["path"],
     },
@@ -955,6 +977,7 @@ TOOL_DELETE = {
 def apagar(path: str) -> str:
     import shutil
     try:
+        path = _normalize_path(path)
         if os.path.isdir(path):
             shutil.rmtree(path)
             return f"Pasta apagada: {path}"
@@ -969,12 +992,12 @@ def apagar(path: str) -> str:
 
 TOOL_COPY = {
     "name": "copiar",
-    "description": "Copia um arquivo ou pasta para outro local. Parametros 'origem' e 'destino' obrigatorios.",
+    "description": "Copia um arquivo ou pasta para outro local. Aceita caminhos absolutos C:\\... ou D:\\... Parametros 'origem' e 'destino' obrigatorios.",
     "parameters": {
         "type": "object",
         "properties": {
-            "origem": {"type": "string", "description": "Caminho de origem"},
-            "destino": {"type": "string", "description": "Caminho de destino"},
+            "origem": {"type": "string", "description": "Caminho COMPLETO de origem. Ex: C:\\Users\\SeuNome\\arquivo.txt"},
+            "destino": {"type": "string", "description": "Caminho COMPLETO de destino. Ex: D:\\backup\\arquivo.txt"},
         },
         "required": ["origem", "destino"],
     },
@@ -984,6 +1007,8 @@ TOOL_COPY = {
 def copiar(origem: str, destino: str) -> str:
     import shutil
     try:
+        origem = _normalize_path(origem)
+        destino = _normalize_path(destino)
         if os.path.isdir(origem):
             shutil.copytree(origem, destino)
         else:
@@ -996,12 +1021,12 @@ def copiar(origem: str, destino: str) -> str:
 
 TOOL_MOVE = {
     "name": "mover",
-    "description": "Move/renomeia um arquivo ou pasta. Parametros 'origem' e 'destino' obrigatorios.",
+    "description": "Move ou renomeia um arquivo/pasta. Aceita caminhos absolutos entre discos (C:\\ -> D:\\). Parametros 'origem' e 'destino' obrigatorios.",
     "parameters": {
         "type": "object",
         "properties": {
-            "origem": {"type": "string", "description": "Caminho de origem"},
-            "destino": {"type": "string", "description": "Caminho de destino"},
+            "origem": {"type": "string", "description": "Caminho COMPLETO de origem. Ex: C:\\Users\\SeuNome\\projeto"},
+            "destino": {"type": "string", "description": "Novo caminho COMPLETO. Pode ser outro disco: D:\\workspace\\projeto"},
         },
         "required": ["origem", "destino"],
     },
@@ -1011,6 +1036,8 @@ TOOL_MOVE = {
 def mover(origem: str, destino: str) -> str:
     import shutil
     try:
+        origem = _normalize_path(origem)
+        destino = _normalize_path(destino)
         os.makedirs(os.path.dirname(destino) or ".", exist_ok=True)
         shutil.move(origem, destino)
         return f"Movido: {origem} -> {destino}"
@@ -1020,12 +1047,12 @@ def mover(origem: str, destino: str) -> str:
 
 TOOL_APPEND = {
     "name": "adicionar_arquivo",
-    "description": "Adiciona conteudo ao final de um arquivo (append). Cria o arquivo se nao existir. Parametros 'path' e 'content' obrigatorios.",
+    "description": "Adiciona conteudo ao final de um arquivo (append). Cria o arquivo se nao existir. Aceita caminho absoluto C:\\... Parametros 'path' e 'content' obrigatorios.",
     "parameters": {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Caminho do arquivo"},
-            "content": {"type": "string", "description": "Conteudo a adicionar"},
+            "path": {"type": "string", "description": "Caminho COMPLETO do arquivo. Ex: C:\\Users\\SeuNome\\log.txt"},
+            "content": {"type": "string", "description": "Conteudo a adicionar ao final"},
         },
         "required": ["path", "content"],
     },
@@ -1034,6 +1061,7 @@ TOOL_APPEND = {
 
 def adicionar_arquivo(path: str, content: str) -> str:
     try:
+        path = _normalize_path(path)
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(path, "a", encoding="utf-8") as f:
             f.write(content)
@@ -1056,6 +1084,7 @@ TOOL_FILE_INFO = {
 
 
 def info_arquivo(path: str) -> str:
+    path = _normalize_path(path)
     import stat
     try:
         st = os.stat(path)
@@ -1102,6 +1131,7 @@ TOOL_WALK = {
 
 
 def explorar_pasta(path: str, max_depth: int = 3) -> str:
+    path = _normalize_path(path)
     lines = []
     for root, dirs, files in os.walk(path):
         depth = root.replace(path, "").count(os.sep)
@@ -1140,6 +1170,7 @@ TOOL_SEARCH = {
 
 
 def buscar_arquivos(path: str, pattern: str = "", content: str = "", max_results: int = 50) -> str:
+    path = _normalize_path(path)
     import fnmatch
     results = []
     for root, dirs, files in os.walk(path):
@@ -1244,6 +1275,7 @@ TOOL_TOUCH = {
 
 def criar_arquivo(path: str, content: str = "") -> str:
     try:
+        path = _normalize_path(path)
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         if not os.path.exists(path):
             with open(path, "w", encoding="utf-8") as f:
@@ -1256,12 +1288,12 @@ def criar_arquivo(path: str, content: str = "") -> str:
 
 TOOL_RENAME = {
     "name": "renomear",
-    "description": "Renomeia um arquivo ou pasta. Parametros 'path' (antigo) e 'novo_nome' obrigatorios.",
+    "description": "Renomeia um arquivo ou pasta. Aceita caminho absoluto C:\\.... Parametros 'path' (antigo) e 'novo_nome' obrigatorios.",
     "parameters": {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Caminho atual"},
-            "novo_nome": {"type": "string", "description": "Novo nome ou caminho completo"},
+            "path": {"type": "string", "description": "Caminho COMPLETO atual. Ex: C:\\Users\\SeuNome\\projeto\\antigo.txt"},
+            "novo_nome": {"type": "string", "description": "Novo nome ou caminho COMPLETO. Ex: C:\\Users\\SeuNome\\projeto\\novo.txt"},
         },
         "required": ["path", "novo_nome"],
     },
@@ -1270,6 +1302,8 @@ TOOL_RENAME = {
 
 def renomear(path: str, novo_nome: str) -> str:
     try:
+        path = _normalize_path(path)
+        novo_nome = _normalize_path(novo_nome)
         if not os.path.exists(path):
             return f"Caminho nao encontrado: {path}"
         if not os.path.isabs(novo_nome):
@@ -1282,11 +1316,11 @@ def renomear(path: str, novo_nome: str) -> str:
 
 TOOL_EXISTS = {
     "name": "existe",
-    "description": "Verifica se um arquivo ou pasta existe. Parametro 'path' obrigatorio.",
+    "description": "Verifica se um arquivo ou pasta existe no sistema. Aceita caminho absoluto C:\\... ou D:\\... Parametro 'path' obrigatorio.",
     "parameters": {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Caminho a verificar"}
+            "path": {"type": "string", "description": "Caminho COMPLETO a verificar. Ex: C:\\Users\\SeuNome\\projeto  ou  D:\\arquivos"}
         },
         "required": ["path"],
     },
@@ -1294,6 +1328,7 @@ TOOL_EXISTS = {
 
 
 def existe(path: str) -> str:
+    path = _normalize_path(path)
     if os.path.exists(path):
         tipo = "pasta" if os.path.isdir(path) else "arquivo"
         return f"Existe ({tipo}): {path}"
@@ -1344,6 +1379,153 @@ def _build_tree(path: str, prefix: str, lines: list, max_depth: int, current_dep
             lines.append(f"{prefix}{connector}{name}  ({size})")
 
 
+# ─── NEW TOOLS: Download, Zip, Unzip, Replace ──────────────
+
+TOOL_DOWNLOAD = {
+    "name": "baixar_arquivo",
+    "description": "Baixa um arquivo da internet para o disco local. Parametro 'url' obrigatorio. Opcional 'destino' (padrao: nome do arquivo da URL). Suporta HTTP, HTTPS. Ideal para baixar imagens, PDFs, arquivos, scripts.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "url": {"type": "string", "description": "URL completa do arquivo a baixar. Ex: https://exemplo.com/imagem.jpg"},
+            "destino": {"type": "string", "description": "Caminho COMPLETO onde salvar. Opcional. Se omitido, salva na pasta atual com o nome da URL."},
+        },
+        "required": ["url"],
+    },
+}
+
+
+def baixar_arquivo(url: str, destino: str = "") -> str:
+    try:
+        if not online.is_online:
+            return "Sem acesso a internet para baixar arquivo."
+        response = requests.get(url, timeout=60, stream=True)
+        if response.status_code != 200:
+            return f"Erro HTTP {response.status_code} ao baixar {url}"
+        if not destino:
+            nome = url.split("/")[-1].split("?")[0] or "download"
+            destino = os.path.join(os.getcwd(), nome)
+        destino = _normalize_path(destino)
+        os.makedirs(os.path.dirname(destino) or ".", exist_ok=True)
+        with open(destino, "wb") as f:
+            for chunk in response.iter_content(chunk_size=8192):
+                if chunk:
+                    f.write(chunk)
+        tamanho = os.path.getsize(destino)
+        return f"Arquivo baixado: {destino} ({_human_size(tamanho)})"
+    except Exception as e:
+        return f"Erro ao baixar arquivo: {e}"
+
+
+TOOL_ZIP = {
+    "name": "zipar",
+    "description": "Compacta arquivos ou pastas em um arquivo ZIP. Parametro 'origem' obrigatorio (arquivo ou pasta). Parametro 'destino' obrigatorio (caminho do .zip). Opcional 'compress_level' (0-9, padrao 6).",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "origem": {"type": "string", "description": "Caminho do arquivo ou pasta a compactar. Ex: C:\\Users\\SeuNome\\projeto"},
+            "destino": {"type": "string", "description": "Caminho COMPLETO do arquivo ZIP a criar. Ex: C:\\Users\\SeuNome\\projeto.zip"},
+            "compress_level": {"type": "integer", "description": "Nivel de compressao (0=rapido, 9=maximo). Padrao 6."},
+        },
+        "required": ["origem", "destino"],
+    },
+}
+
+
+def zipar(origem: str, destino: str, compress_level: int = 6) -> str:
+    import zipfile
+    try:
+        origem = _normalize_path(origem)
+        destino = _normalize_path(destino)
+        if not os.path.exists(origem):
+            return f"Origem nao encontrada: {origem}"
+        os.makedirs(os.path.dirname(destino) or ".", exist_ok=True)
+        compression = zipfile.ZIP_DEFLATED if compress_level > 0 else zipfile.ZIP_STORED
+        with zipfile.ZipFile(destino, "w", compression, compresslevel=max(compress_level, 0)) as zf:
+            if os.path.isfile(origem):
+                zf.write(origem, os.path.basename(origem))
+            else:
+                for root, dirs, files in os.walk(origem):
+                    for file in files:
+                        filepath = os.path.join(root, file)
+                        arcname = os.path.relpath(filepath, os.path.dirname(origem))
+                        zf.write(filepath, arcname)
+        tamanho = _human_size(os.path.getsize(destino))
+        return f"Arquivo ZIP criado: {destino} ({tamanho})"
+    except Exception as e:
+        return f"Erro ao compactar: {e}"
+
+
+TOOL_UNZIP = {
+    "name": "descompactar",
+    "description": "Extrai um arquivo ZIP para uma pasta. Parametro 'origem' obrigatorio (caminho do .zip). Parametro 'destino' obrigatorio (pasta de destino). Opcional 'password' para ZIPs protegidos.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "origem": {"type": "string", "description": "Caminho COMPLETO do arquivo ZIP. Ex: C:\\Users\\SeuNome\\projeto.zip"},
+            "destino": {"type": "string", "description": "Pasta onde extrair os arquivos. Ex: C:\\Users\\SeuNome\\extraido"},
+        },
+        "required": ["origem", "destino"],
+    },
+}
+
+
+def descompactar(origem: str, destino: str) -> str:
+    import zipfile
+    try:
+        origem = _normalize_path(origem)
+        destino = _normalize_path(destino)
+        if not os.path.exists(origem):
+            return f"Arquivo ZIP nao encontrado: {origem}"
+        os.makedirs(destino, exist_ok=True)
+        with zipfile.ZipFile(origem, "r") as zf:
+            zf.extractall(destino)
+            total = len(zf.namelist())
+        return f"Arquivos extraidos: {total} arquivos em {destino}"
+    except zipfile.BadZipFile:
+        return "Erro: arquivo ZIP invalido ou corrompido."
+    except Exception as e:
+        return f"Erro ao extrair ZIP: {e}"
+
+
+TOOL_REPLACE = {
+    "name": "substituir_no_arquivo",
+    "description": "Busca e substitui texto em um arquivo. Parametros 'path', 'busca' e 'substituicao' obrigatorios. Opcional 'regex' (True/False) para usar expressao regular.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "Caminho COMPLETO do arquivo. Ex: C:\\Users\\SeuNome\\arquivo.txt"},
+            "busca": {"type": "string", "description": "Texto ou expressao regular a buscar"},
+            "substituicao": {"type": "string", "description": "Texto de substituicao"},
+            "regex": {"type": "boolean", "description": "Se True, 'busca' e interpretado como regex. Padrao False."},
+        },
+        "required": ["path", "busca", "substituicao"],
+    },
+}
+
+
+def substituir_no_arquivo(path: str, busca: str, substituicao: str, regex: bool = False) -> str:
+    try:
+        path = _normalize_path(path)
+        if not os.path.exists(path):
+            return f"Arquivo nao encontrado: {path}"
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            conteudo = f.read()
+        if regex:
+            novo = re.sub(busca, substituicao, conteudo)
+            ocorrencias = len(re.findall(busca, conteudo))
+        else:
+            novo = conteudo.replace(busca, substituicao)
+            ocorrencias = conteudo.count(busca)
+        if ocorrencias == 0:
+            return f"Texto '{busca}' nao encontrado em {path}"
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(novo)
+        return f"Substituidas {ocorrencias} ocorrencia(s) em {path}"
+    except Exception as e:
+        return f"Erro ao substituir: {e}"
+
+
 # ─── DELEGATION SYSTEM (Based on Microsoft, Hermes Agent, Devin, OpenAI Patterns) ────
 #
 # Research findings applied:
@@ -1358,11 +1540,13 @@ _TOOLSETS = {
     "code": ["run_python", "executar_comando", "criar_pasta", "criar_arquivo", "escrever_arquivo",
              "adicionar_arquivo", "ler_arquivo", "listar_diretorio", "copiar", "mover", "existe"],
     "file": ["criar_pasta", "criar_arquivo", "escrever_arquivo", "adicionar_arquivo", "ler_arquivo",
-             "listar_diretorio", "copiar", "mover", "apagar", "existe", "info_arquivo", "arvore"],
+             "listar_diretorio", "copiar", "mover", "apagar", "existe", "info_arquivo", "arvore",
+             "zipar", "descompactar", "baixar_arquivo", "substituir_no_arquivo"],
     "web": ["pesquisar_web", "obter_noticias", "obter_wikipedia", "obter_github"],
     "full": ["run_python", "executar_comando", "criar_pasta", "criar_arquivo", "escrever_arquivo",
              "adicionar_arquivo", "ler_arquivo", "listar_diretorio", "copiar", "mover", "apagar",
-             "pesquisar_web", "obter_noticias", "obter_wikipedia", "obter_github"],
+             "pesquisar_web", "obter_noticias", "obter_wikipedia", "obter_github",
+             "zipar", "descompactar", "baixar_arquivo", "substituir_no_arquivo"],
     "data": ["run_python", "executar_comando", "criar_pasta", "criar_arquivo", "escrever_arquivo",
              "ler_arquivo", "listar_diretorio", "calcular"],
     "devops": ["run_python", "executar_comando", "criar_pasta", "criar_arquivo", "escrever_arquivo",
@@ -2238,6 +2422,114 @@ def global_ai_action(acao: str, **kwargs) -> str:
         return json.dumps({"error": str(e)}, ensure_ascii=False)
 
 
+TOOL_AI_PHOTO = {
+    "name": "ai_photo",
+    "description": "Edita fotos usando linguagem natural com IA. Ex: 'deixe mais quente', 'remova o fundo e coloque um fundo de praia', 'aplique filtro vintage e aumente o contraste'.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "image_path": {
+                "type": "string",
+                "description": "Caminho absoluto da imagem no disco (ex: C:\\Users\\...\\photo.jpg, D:\\fotos\\imagem.png)"
+            },
+            "prompt": {
+                "type": "string",
+                "description": "Descricao em linguagem natural do que fazer com a foto"
+            }
+        },
+        "required": ["image_path", "prompt"],
+    },
+}
+
+
+def ai_photo_action(image_path: str, prompt: str) -> str:
+    """Execute AI-powered photo editing based on natural language prompt."""
+    try:
+        from tools.ai_photo_agent import ai_photo_agent
+        result = ai_photo_agent.smart_edit(image_path, prompt)
+        operations = result.get('plan', {}).get('operations', [])
+        count = len(operations)
+        if count:
+            return json.dumps({
+                "success": True,
+                "message": f"{result.get('description', 'Edicao concluida')} ({count} operacoes)",
+                "operations": operations,
+            }, ensure_ascii=False)
+        return json.dumps({"success": False, "message": "Nao foi possivel editar a foto"}, ensure_ascii=False)
+    except Exception as e:
+        logger.error("AI Photo tool error: %s", e)
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+TOOL_VIDEO_EDITOR = {
+    "name": "criar_video",
+    "description": "Cria videos a partir de fotos: slideshow, shorts (TikTok/Reels), montagens em grade. Usa moviepy + FFmpeg.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "tipo": {
+                "type": "string",
+                "enum": ["slideshow", "short", "montagem"],
+                "description": "Tipo de video: slideshow (transicoes entre fotos), short (vertical 9:16), montagem (grade de fotos)"
+            },
+            "image_paths": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Lista de caminhos absolutos das fotos"
+            },
+            "duracao": {
+                "type": "number",
+                "description": "Duracao em segundos por imagem (padrao: 3)"
+            },
+            "texto": {
+                "type": "string",
+                "description": "Texto para overlay (apenas short)"
+            },
+            "layout": {
+                "type": "string",
+                "enum": ["grid_2x2", "grid_3x3", "grid_4x4"],
+                "description": "Layout da montagem (apenas montagem)"
+            },
+        },
+        "required": ["tipo", "image_paths"],
+    },
+}
+
+
+def video_edit_action(tipo: str, image_paths: list, **kwargs) -> str:
+    """Create videos from photos."""
+    try:
+        from tools.video_editor import video_editor
+        duration = float(kwargs.get("duracao", 3.0))
+        text = kwargs.get("texto", "")
+        layout = kwargs.get("layout", "grid_2x2")
+        import time
+        ts = int(time.time())
+
+        if tipo == "slideshow":
+            result = video_editor.create_slideshow(image_paths, f"slideshow_{ts}.mp4", "fade", 0.5, duration)
+        elif tipo == "short":
+            result = video_editor.create_short(image_paths[0], text, f"short_{ts}.mp4", duration)
+        elif tipo == "montagem":
+            result = video_editor.create_montage(image_paths, layout, f"montagem_{ts}.mp4")
+        else:
+            return json.dumps({"error": f"Tipo desconhecido: {tipo}"}, ensure_ascii=False)
+
+        if result.success:
+            import os
+            fname = os.path.basename(result.output_path)
+            return json.dumps({
+                "success": True,
+                "message": result.message,
+                "download_url": f"/api/video/download/{fname}",
+                "duration": result.duration,
+            }, ensure_ascii=False)
+        return json.dumps({"error": result.message}, ensure_ascii=False)
+    except Exception as e:
+        logger.error("Video edit tool error: %s", e)
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
 TOOLS = {
     "run_python": {"fn": run_python_action, "schema": TOOL_1},
     "gerar_imagem": {"fn": generate_image, "schema": TOOL_2},
@@ -2289,9 +2581,15 @@ TOOLS = {
     "delegar_multiplas": {"fn": delegar_multiplas, "schema": TOOL_MULTI_DELEGATE},
     "auto_plano": {"fn": auto_plano, "schema": TOOL_AUTO_PLAN},
     "editar_foto": {"fn": photo_edit_action, "schema": TOOL_PHOTO_EDIT},
+    "ai_photo": {"fn": ai_photo_action, "schema": TOOL_AI_PHOTO},
+    "criar_video": {"fn": video_edit_action, "schema": TOOL_VIDEO_EDITOR},
     "asian_ai": {"fn": asian_ai_action, "schema": TOOL_ASIAN_AI},
     "western_ai": {"fn": western_ai_action, "schema": TOOL_WESTERN_AI},
     "global_ai": {"fn": global_ai_action, "schema": TOOL_GLOBAL_AI},
+    "baixar_arquivo": {"fn": baixar_arquivo, "schema": TOOL_DOWNLOAD},
+    "zipar": {"fn": zipar, "schema": TOOL_ZIP},
+    "descompactar": {"fn": descompactar, "schema": TOOL_UNZIP},
+    "substituir_no_arquivo": {"fn": substituir_no_arquivo, "schema": TOOL_REPLACE},
 }
 
 

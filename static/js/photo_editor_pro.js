@@ -3,13 +3,13 @@ class ProPhotoEditor {
     this.canvas = document.getElementById(canvasId);
     this.ctx = this.canvas.getContext('2d');
     this.originalImage = null;
+    this.processedImageData = null;
     this.zoom = 1;
     this.panX = 0;
     this.panY = 0;
     this.isDragging = false;
     this.dragStart = { x: 0, y: 0 };
     this.showOriginal = false;
-    this._renderPending = false;
 
     this.params = {
       brightness: 0, contrast: 0, saturation: 0,
@@ -23,8 +23,18 @@ class ProPhotoEditor {
     this.history = [];
     this.maxHistory = 20;
 
+    // Offscreen canvas for pixel processing (downsampled for perf)
     this._offscreen = document.createElement('canvas');
     this._offCtx = this._offscreen.getContext('2d');
+    this._MAX_PROCESS_PX = 1000000; // ~1MP max for real-time processing
+
+    // Filter cache canvas (avoid creating DOM elements per render)
+    this._filterCanvas = document.createElement('canvas');
+    this._filterCtx = this._filterCanvas.getContext('2d');
+
+    // Debounce render timer
+    this._renderTimer = null;
+    this._pendingRender = false;
 
     this._setupCanvasControls();
     this._setupKeyboard();
@@ -110,11 +120,6 @@ class ProPhotoEditor {
     const ow = img.width;
     const oh = img.height;
 
-    this._offscreen.width = ow;
-    this._offscreen.height = oh;
-    const oc = this._offCtx;
-    oc.drawImage(img, 0, 0);
-
     const hasBasic = p.brightness !== 0 || p.contrast !== 0 ||
                      p.saturation !== 0 || p.exposure !== 0;
     const hasAdvanced = p.highlights !== 0 || p.shadows !== 0 ||
@@ -130,28 +135,49 @@ class ProPhotoEditor {
       return;
     }
 
+    // Use downsampled resolution for pixel processing (perf optimization)
+    let procW = ow, procH = oh;
+    const totalPx = ow * oh;
+    if (totalPx > this._MAX_PROCESS_PX) {
+      const scale = Math.sqrt(this._MAX_PROCESS_PX / totalPx);
+      procW = Math.round(ow * scale);
+      procH = Math.round(oh * scale);
+    }
+
+    this._offscreen.width = procW;
+    this._offscreen.height = procH;
+    const oc = this._offCtx;
+    oc.drawImage(img, 0, 0, procW, procH);
+
     if (hasBasic || hasAdvanced) {
-      const imgData = oc.getImageData(0, 0, ow, oh);
+      const imgData = oc.getImageData(0, 0, procW, procH);
       const d = imgData.data;
       const len = d.length;
 
-      const bVal = p.brightness / 100;
+      // Combine brightness + exposure into single multiplier to avoid double-apply
+      const brightVal = (p.brightness / 100) * 0.5;
+      const exposureVal = Math.pow(2, p.exposure / 100);
+      const totalMult = (1 + brightVal) * exposureVal;
+
       const cVal = 1 + (p.contrast / 100);
       const sVal = 1 + (p.saturation / 100);
-      const eVal = Math.pow(2, p.exposure / 100);
-      const bCe = 1 + bVal * 0.5;
 
       for (let i = 0; i < len; i += 4) {
         let r = d[i], g = d[i + 1], b = d[i + 2];
 
-        if (eVal !== 1) { r *= eVal; g *= eVal; b *= eVal; }
-        if (bCe !== 1) { r *= bCe; g *= bCe; b *= bCe; }
+        // --- Global adjustments (with intermediate clamp) ---
+        if (totalMult !== 1) { r *= totalMult; g *= totalMult; b *= totalMult; }
         if (cVal !== 1) {
           r = ((r / 255 - 0.5) * cVal + 0.5) * 255;
           g = ((g / 255 - 0.5) * cVal + 0.5) * 255;
           b = ((b / 255 - 0.5) * cVal + 0.5) * 255;
         }
+        // Clamp after global stage
+        r = Math.max(0, Math.min(255, r));
+        g = Math.max(0, Math.min(255, g));
+        b = Math.max(0, Math.min(255, b));
 
+        // --- Local adjustments ---
         if (p.highlights !== 0 || p.shadows !== 0) {
           const gray = 0.299 * r + 0.587 * g + 0.114 * b;
           if (gray > 128 && p.highlights !== 0) {
@@ -223,6 +249,7 @@ class ProPhotoEditor {
           b = gray + (b - gray) * sVal;
         }
 
+        // Final clamp
         d[i] = Math.max(0, Math.min(255, Math.round(r)));
         d[i + 1] = Math.max(0, Math.min(255, Math.round(g)));
         d[i + 2] = Math.max(0, Math.min(255, Math.round(b)));
@@ -234,23 +261,33 @@ class ProPhotoEditor {
     if (hasFilter) {
       const f = this.FILTERS[this.activeFilter];
       if (f && f.css) {
-        const fc = document.createElement('canvas');
-        fc.width = ow;
-        fc.height = oh;
-        const fctx = fc.getContext('2d');
-        fctx.filter = f.css;
-        fctx.drawImage(this._offscreen, 0, 0);
-        oc.clearRect(0, 0, ow, oh);
-        oc.drawImage(fc, 0, 0);
+        this._filterCanvas.width = procW;
+        this._filterCanvas.height = procH;
+        this._filterCtx.filter = f.css;
+        this._filterCtx.drawImage(this._offscreen, 0, 0);
+        oc.clearRect(0, 0, procW, procH);
+        oc.drawImage(this._filterCanvas, 0, 0);
       }
     }
 
-    ctx.drawImage(this._offscreen, 0, 0);
+    // Draw processed (downsampled) result scaled up to canvas
+    ctx.drawImage(this._offscreen, 0, 0, ow, oh);
+  }
+
+  // Debounced render for slider updates
+  _requestRender() {
+    if (this._pendingRender) return;
+    this._pendingRender = true;
+    if (this._renderTimer) clearTimeout(this._renderTimer);
+    this._renderTimer = setTimeout(() => {
+      this._pendingRender = false;
+      this._render();
+    }, 16); // ~60fps
   }
 
   updateParam(name, value) {
     this.params[name] = parseFloat(value);
-    this._scheduleRender();
+    this._requestRender();
   }
 
   _scheduleRender() {
@@ -264,7 +301,7 @@ class ProPhotoEditor {
 
   setFilter(name) {
     this.activeFilter = this.activeFilter === name ? null : name;
-    this._render();
+    this._requestRender();
   }
 
   resetAll() {
@@ -272,7 +309,7 @@ class ProPhotoEditor {
     this.activeFilter = null;
     this.zoom = 1;
     this._fitToCanvas();
-    this._render();
+    this._requestRender();
   }
 
   _drawGrid(ctx, cw, ch) {
@@ -487,6 +524,14 @@ document.addEventListener('DOMContentLoaded', () => {
       const val = slider.value;
       slider.parentElement.querySelector('.slider-value').textContent = val;
       if (proEditor) proEditor.updateParam(name, val);
+    });
+    slider.addEventListener('change', () => {
+      // When slider is released, do a full-quality render
+      if (proEditor) {
+        proEditor._pendingRender = false;
+        if (proEditor._renderTimer) clearTimeout(proEditor._renderTimer);
+        proEditor._render();
+      }
     });
   });
 

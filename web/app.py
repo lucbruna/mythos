@@ -2386,6 +2386,73 @@ async def api_photo_ai_edit(request: Request):
             os.remove(tmp)
 
 
+# ── Video Editing ──────────────────────────────────────────────
+@app.get("/api/video/status")
+async def api_video_status():
+    try:
+        from tools.video_editor import video_editor
+        return JSONResponse(video_editor.get_status())
+    except Exception as e:
+        return JSONResponse({"available": False, "error": str(e)})
+
+
+@app.post("/api/video/slideshow")
+async def api_video_slideshow(request: Request):
+    from starlette.concurrency import run_in_threadpool
+    data = await request.json()
+    image_paths = data.get('image_paths', [])
+    transition = data.get('transition', 'fade')
+    slide_duration = float(data.get('slide_duration', 3.0))
+    music_path = data.get('music_path')
+    output_name = data.get('output_name', f'slideshow_{int(time.time())}.mp4')
+    from tools.video_editor import video_editor
+    result = await run_in_threadpool(
+        video_editor.create_slideshow,
+        image_paths, output_name, transition, 0.5, slide_duration,
+        (1920, 1080), 24, music_path,
+    )
+    return JSONResponse(result.to_dict())
+
+
+@app.post("/api/video/montage")
+async def api_video_montage(request: Request):
+    from starlette.concurrency import run_in_threadpool
+    data = await request.json()
+    image_paths = data.get('image_paths', [])
+    layout = data.get('layout', 'grid_2x2')
+    output_name = data.get('output_name', f'montage_{int(time.time())}.mp4')
+    from tools.video_editor import video_editor
+    result = await run_in_threadpool(video_editor.create_montage, image_paths, layout, output_name)
+    return JSONResponse(result.to_dict())
+
+
+@app.post("/api/video/short")
+async def api_video_short(request: Request):
+    from starlette.concurrency import run_in_threadpool
+    data = await request.json()
+    image_path = data.get('image_path', '')
+    text = data.get('text', '')
+    output_name = data.get('output_name', f'short_{int(time.time())}.mp4')
+    from tools.video_editor import video_editor
+    result = await run_in_threadpool(video_editor.create_short, image_path, text, output_name)
+    return JSONResponse(result.to_dict())
+
+
+@app.get("/api/video/download/{filename}")
+async def api_video_download(filename: str):
+    safe = filename.replace("/", "_").replace("\\", "_")
+    from tools.video_editor import video_editor
+    filepath = os.path.join(video_editor.output_dir, safe)
+    if os.path.exists(filepath):
+        return FileResponse(filepath, filename=safe, media_type="video/mp4")
+    return JSONResponse({"error": "Arquivo nao encontrado"}, status_code=404)
+
+
+@app.get("/video-editor", response_class=HTMLResponse)
+async def video_editor_page(request: Request):
+    return templates.TemplateResponse(request, "video_editor.html")
+
+
 # ── Document Generation ───────────────────────────────────────
 @app.post("/api/documents/generate-test")
 async def api_generate_test(request: Request):

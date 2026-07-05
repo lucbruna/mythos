@@ -4,584 +4,353 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MYTHOS AI - Video Editor</title>
+  <link rel="stylesheet" href="/static/css/photo_editor_pro.css">
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { background: #0a0a0f; color: #e0e0e0; font-family: 'Segoe UI', system-ui, sans-serif; overflow: hidden; height: 100vh; }
-
-    .top-bar {
-      height: 48px; background: #12121f; display: flex; align-items: center;
-      padding: 0 20px; border-bottom: 1px solid #1e1e32; gap: 16px; z-index: 10;
-    }
-    .top-bar .brand { color: #7c3aed; font-weight: 700; font-size: 15px; }
+    body { background: #0f0f1a; overflow: hidden; font-family: 'Segoe UI', system-ui, sans-serif; }
+    .top-bar { height: 44px; background: #16213e; display: flex; align-items: center; padding: 0 16px; border-bottom: 1px solid #2a2a4a; gap: 12px; }
+    .top-bar .brand { color: #6c63ff; font-weight: 700; font-size: 14px; }
     .top-bar .sep { color: #333; }
     .top-bar .title { color: #888; font-size: 13px; }
     .top-bar .spacer { flex: 1; }
-    .top-bar a { color: #7c3aed; text-decoration: none; font-size: 13px; }
-
-    .app-layout { display: flex; height: calc(100vh - 48px); }
-
-    /* Sidebar */
-    .sidebar {
-      width: 300px; background: #111122; border-right: 1px solid #1e1e32;
-      display: flex; flex-direction: column; overflow: hidden;
-    }
-    .sidebar-header { padding: 16px; border-bottom: 1px solid #1e1e32; }
-    .sidebar-header h2 { font-size: 14px; color: #ccc; }
-
-    .tabs { display: flex; border-bottom: 1px solid #1e1e32; }
-    .tab {
-      flex: 1; padding: 10px 8px; text-align: center; font-size: 12px;
-      color: #666; cursor: pointer; border-bottom: 2px solid transparent; transition: all 0.2s;
-    }
-    .tab:hover { color: #aaa; }
-    .tab.active { color: #7c3aed; border-bottom-color: #7c3aed; }
-
-    .panel { display: none; padding: 16px; overflow-y: auto; flex: 1; }
-    .panel.active { display: block; }
-
+    .top-bar a { color: #6c63ff; text-decoration: none; font-size: 12px; }
+    .video-editor { display: flex; height: calc(100vh - 44px); }
+    .editor-sidebar { width: 340px; background: #16213e; border-right: 1px solid #2a2a4a; display: flex; flex-direction: column; overflow-y: auto; }
+    .editor-sidebar-header { padding: 16px; border-bottom: 1px solid #2a2a4a; display: flex; justify-content: space-between; align-items: center; }
+    .editor-sidebar-header h2 { color: #fff; font-size: 16px; }
+    .close-btn { background: none; border: none; color: #666; font-size: 24px; cursor: pointer; }
+    .editor-tabs { display: flex; border-bottom: 1px solid #2a2a4a; }
+    .editor-tab { flex: 1; padding: 10px; background: none; border: none; color: #666; cursor: pointer; font-size: 12px; border-bottom: 2px solid transparent; transition: all 0.2s; }
+    .editor-tab.active { color: #6c63ff; border-bottom-color: #6c63ff; }
+    .editor-panel { padding: 16px; display: none; flex: 1; overflow-y: auto; }
+    .editor-panel.active { display: block; }
     .control-group { margin-bottom: 16px; }
-    .control-group-title { font-size: 11px; color: #666; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
-
-    .photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-    .photo-thumb {
-      aspect-ratio: 1; border-radius: 6px; overflow: hidden; cursor: pointer;
-      border: 2px solid transparent; transition: border-color 0.2s; position: relative;
-    }
-    .photo-thumb:hover { border-color: #7c3aed; }
-    .photo-thumb img { width: 100%; height: 100%; object-fit: cover; }
-    .photo-thumb .remove {
-      position: absolute; top: 4px; right: 4px; width: 18px; height: 18px;
-      background: rgba(239,68,68,0.9); border-radius: 50%; display: flex;
-      align-items: center; justify-content: center; font-size: 10px; cursor: pointer;
-    }
-    .photo-thumb .duration-badge {
-      position: absolute; bottom: 4px; right: 4px; background: rgba(0,0,0,0.7);
-      padding: 2px 6px; border-radius: 4px; font-size: 10px; color: #fff;
-    }
-
-    select, input[type="number"] {
-      width: 100%; padding: 8px 12px; background: #1a1a2e; border: 1px solid #2a2a4a;
-      border-radius: 6px; color: #fff; font-size: 13px; margin-bottom: 8px;
-    }
-    select:focus, input:focus { outline: none; border-color: #7c3aed; }
-
-    label { font-size: 12px; color: #888; display: block; margin-bottom: 4px; }
-
-    .btn {
-      width: 100%; padding: 10px; border: none; border-radius: 8px;
-      font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.2s;
-    }
-    .btn-primary { background: linear-gradient(135deg, #7c3aed, #a855f7); color: #fff; }
-    .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 4px 15px rgba(124,58,237,0.4); }
-    .btn-secondary { background: #1e1e32; color: #aaa; border: 1px solid #2a2a4a; }
-    .btn-secondary:hover { background: #2a2a4a; }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
-
-    .upload-zone {
-      border: 2px dashed #2a2a4a; border-radius: 8px; padding: 24px;
-      text-align: center; cursor: pointer; transition: border-color 0.2s; margin-bottom: 16px;
-    }
-    .upload-zone:hover { border-color: #7c3aed; }
-    .upload-zone .icon { font-size: 32px; margin-bottom: 8px; }
-    .upload-zone p { font-size: 12px; color: #666; }
-
-    /* Canvas area */
-    .canvas-area { flex: 1; display: flex; flex-direction: column; }
-
-    .preview-container {
-      flex: 1; display: flex; align-items: center; justify-content: center;
-      background: #0a0a0f; position: relative; overflow: hidden;
-    }
-    .preview-container video {
-      max-width: 90%; max-height: 90%; border-radius: 8px;
-      box-shadow: 0 0 40px rgba(0,0,0,0.5);
-    }
-    .preview-placeholder {
-      text-align: center; color: #444;
-    }
-    .preview-placeholder .icon { font-size: 64px; margin-bottom: 12px; }
-
-    /* Timeline */
-    .timeline-container {
-      height: 160px; background: #111122; border-top: 1px solid #1e1e32;
-      display: flex; flex-direction: column;
-    }
-    .timeline-toolbar {
-      height: 36px; display: flex; align-items: center; padding: 0 16px;
-      gap: 8px; border-bottom: 1px solid #1e1e32;
-    }
-    .timeline-toolbar button {
-      background: none; border: none; color: #888; cursor: pointer;
-      padding: 4px 8px; border-radius: 4px; font-size: 12px;
-    }
-    .timeline-toolbar button:hover { background: #1e1e32; color: #fff; }
-    .timeline-toolbar .spacer { flex: 1; }
-    .timeline-toolbar .time-display { font-size: 12px; color: #666; font-family: monospace; }
-
-    .timeline-track {
-      flex: 1; overflow-x: auto; overflow-y: hidden; padding: 12px 16px;
-      display: flex; gap: 8px; align-items: center;
-    }
-    .timeline-clip {
-      min-width: 120px; height: 80px; background: #1e1e32; border-radius: 8px;
-      overflow: hidden; cursor: pointer; border: 2px solid transparent;
-      transition: border-color 0.2s; position: relative; flex-shrink: 0;
-    }
-    .timeline-clip:hover { border-color: #7c3aed; }
-    .timeline-clip.active { border-color: #7c3aed; }
-    .timeline-clip img { width: 100%; height: 60px; object-fit: cover; }
-    .timeline-clip .clip-label {
-      font-size: 10px; color: #888; padding: 4px 8px; white-space: nowrap;
-      overflow: hidden; text-overflow: ellipsis;
-    }
-    .timeline-clip .clip-duration {
-      position: absolute; top: 4px; right: 4px; background: rgba(0,0,0,0.7);
-      padding: 1px 5px; border-radius: 3px; font-size: 9px; color: #fff;
-    }
-    .timeline-clip .transition-icon {
-      position: absolute; top: 4px; left: 4px; background: rgba(124,58,237,0.8);
-      padding: 1px 5px; border-radius: 3px; font-size: 9px; color: #fff;
-    }
-
-    .add-clip-btn {
-      min-width: 80px; height: 80px; border: 2px dashed #2a2a4a;
-      border-radius: 8px; display: flex; flex-direction: column;
-      align-items: center; justify-content: center; cursor: pointer;
-      color: #555; font-size: 11px; transition: all 0.2s; flex-shrink: 0;
-    }
-    .add-clip-btn:hover { border-color: #7c3aed; color: #7c3aed; }
-    .add-clip-btn .icon { font-size: 24px; margin-bottom: 4px; }
-
-    /* Montage templates */
-    .template-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-    .template-card {
-      aspect-ratio: 16/9; background: #1a1a2e; border-radius: 8px;
-      cursor: pointer; border: 2px solid transparent; transition: all 0.2s;
-      display: flex; align-items: center; justify-content: center;
-      position: relative; overflow: hidden;
-    }
-    .template-card:hover { border-color: #7c3aed; transform: scale(1.02); }
-    .template-card.active { border-color: #7c3aed; }
-    .template-card .template-name {
-      font-size: 10px; color: #888; position: absolute; bottom: 4px; left: 0; right: 0;
-      text-align: center;
-    }
-    .template-card .layout-preview {
-      width: 80%; height: 60%; display: grid; gap: 2px; padding: 2px;
-    }
-    .layout-preview div { background: #2a2a4a; border-radius: 2px; }
-
-    /* Status bar */
-    .status-bar {
-      height: 28px; background: #12121f; border-top: 1px solid #1e1e32;
-      display: flex; align-items: center; padding: 0 16px; gap: 16px;
-      font-size: 11px; color: #555;
-    }
-    .status-bar .dot { width: 6px; height: 6px; border-radius: 50%; background: #22c55e; }
-
-    .hidden { display: none !important; }
-
-    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
-    .processing { animation: pulse 1.5s infinite; }
+    .control-group-title { color: #9898cc; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+    .action-btn { border: none; border-radius: 6px; padding: 10px 16px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.2s; }
+    .action-btn.primary { background: linear-gradient(135deg, #6c63ff, #e040fb); color: #fff; }
+    .action-btn.primary:hover { opacity: 0.9; transform: translateY(-1px); }
+    .action-btn.primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    .action-btn.secondary { background: #2a2a4a; color: #ccc; }
+    .action-btn.secondary:hover { background: #3a3a5a; }
+    .canvas-area { flex: 1; display: flex; align-items: center; justify-content: center; background: #0a0a12; position: relative; overflow: hidden; }
+    #videoCanvas { max-width: 100%; max-height: 100%; border-radius: 4px; box-shadow: 0 4px 24px rgba(0,0,0,0.5); }
+    .empty-state { text-align: center; color: #555; }
+    .empty-state p { margin-top: 8px; }
+    .upload-zone { border: 2px dashed #2a2a4a; border-radius: 12px; padding: 40px; cursor: pointer; transition: border-color 0.3s; }
+    .upload-zone:hover { border-color: #6c63ff; }
+    .image-grid { display: grid; gap: 8px; margin-bottom: 12px; }
+    .image-grid img { width: 100%; height: 80px; object-fit: cover; border-radius: 4px; border: 2px solid transparent; cursor: pointer; }
+    .image-grid img.selected { border-color: #6c63ff; }
+    .slider-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .slider-row label { color: #aaa; font-size: 12px; min-width: 80px; }
+    .slider-row input[type="range"] { flex: 1; -webkit-appearance: none; background: #2a2a4a; height: 4px; border-radius: 2px; outline: none; }
+    .slider-row input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #6c63ff; cursor: pointer; }
+    .slider-row .slider-value { color: #6c63ff; font-size: 12px; min-width: 30px; text-align: right; }
+    .status-msg { font-size: 12px; color: #888; margin-top: 8px; padding: 8px; border-radius: 4px; background: #1a1a2e; }
+    .status-msg.success { color: #4ade80; }
+    .status-msg.error { color: #ef4444; }
   </style>
 </head>
 <body>
   <div class="top-bar">
     <span class="brand">MYTHOS AI</span>
     <span class="sep">|</span>
-    <span class="title">Video Editor</span>
+    <span class="title">Video Editor - Shorts &amp; Montagens</span>
     <span class="spacer"></span>
-    <a href="/photo-editor">Foto Editor</a>
-    <span class="sep" style="color:#333">|</span>
+    <a href="/photo-editor">&larr; Photo Editor</a>
+    <span style="color:#333">|</span>
     <a href="/">&larr; Voltar</a>
   </div>
 
-  <div class="app-layout">
-    <!-- Sidebar -->
-    <div class="sidebar">
-      <div class="sidebar-header">
-        <h2>🎬 Video Creator</h2>
+  <div class="video-editor">
+    <div class="editor-sidebar">
+      <div class="editor-sidebar-header">
+        <h2>&#127916; Video</h2>
+        <button class="close-btn" onclick="window.location.href='/'" title="Fechar">&times;</button>
       </div>
 
-      <div class="tabs">
-        <div class="tab active" data-panel="panelMedia">Medias</div>
-        <div class="tab" data-panel="panelMontage">Montagens</div>
-        <div class="tab" data-panel="panelVideo">Video</div>
+      <div class="editor-tabs">
+        <button class="editor-tab active" data-panel="panelUpload">Fotos</button>
+        <button class="editor-tab" data-panel="panelSlideshow">Slideshow</button>
+        <button class="editor-tab" data-panel="panelShort">Short</button>
+        <button class="editor-tab" data-panel="panelMontage">Montagem</button>
       </div>
 
-      <!-- Media Panel -->
-      <div class="panel active" id="panelMedia">
-        <div class="upload-zone" id="uploadZone">
-          <div class="icon">📸</div>
-          <p>Arraste fotos aqui ou clique para adicionar</p>
-          <input type="file" id="fileInput" multiple accept="image/*" style="display:none">
-        </div>
-
+      <div class="editor-panel active" id="panelUpload">
         <div class="control-group">
-          <div class="control-group-title">Fotos Adicionadas (<span id="photoCount">0</span>)</div>
-          <div class="photo-grid" id="photoGrid"></div>
-        </div>
-      </div>
-
-      <!-- Montage Panel -->
-      <div class="panel" id="panelMontage">
-        <div class="control-group">
-          <div class="control-group-title">Templates de Montagem</div>
-          <div class="template-grid" id="templateGrid">
-            <div class="template-card active" data-template="single">
-              <div class="layout-preview" style="grid-template-columns:1fr;grid-template-rows:1fr"><div></div></div>
-              <span class="template-name">Unica</span>
-            </div>
-            <div class="template-card" data-template="2x1">
-              <div class="layout-preview" style="grid-template-columns:1fr 1fr;grid-template-rows:1fr"><div></div><div></div></div>
-              <span class="template-name">2 Fotos</span>
-            </div>
-            <div class="template-card" data-template="2x2">
-              <div class="layout-preview" style="grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr"><div></div><div></div><div></div><div></div></div>
-              <span class="template-name">4 Fotos</span>
-            </div>
-            <div class="template-card" data-template="3x3">
-              <div class="layout-preview" style="grid-template-columns:1fr 1fr 1fr;grid-template-rows:1fr 1fr 1fr"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div>
-              <span class="template-name">9 Fotos</span>
-            </div>
-            <div class="template-card" data-template="big-left">
-              <div class="layout-preview" style="grid-template-columns:2fr 1fr;grid-template-rows:1fr 1fr"><div style="grid-row:1/3"></div><div></div><div></div></div>
-              <span class="template-name">Principal + 2</span>
-            </div>
-            <div class="template-card" data-template="big-top">
-              <div class="layout-preview" style="grid-template-columns:1fr 1fr 1fr;grid-template-rows:2fr 1fr"><div style="grid-column:1/4"></div><div></div><div></div><div></div></div>
-              <span class="template-name">Destaque + 3</span>
-            </div>
-            <div class="template-card" data-template="heart">
-              <div class="layout-preview" style="grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr"><div></div><div></div><div style="grid-column:1/3;aspect-ratio:2/1"></div></div>
-              <span class="template-name">Coracao</span>
-            </div>
-            <div class="template-card" data-template="filmstrip">
-              <div class="layout-preview" style="grid-template-columns:1fr 1fr 1fr 1fr;grid-template-rows:1fr"><div></div><div></div><div></div><div></div></div>
-              <span class="template-name">Film Strip</span>
-            </div>
+          <div class="control-group-title">Fotos para o Video</div>
+          <p style="font-size:11px;color:#666;margin-bottom:12px">Adicione fotos para criar slideshow, short ou montagem</p>
+          <div class="upload-zone" id="videoDropZone" style="padding:20px;text-align:center;margin-bottom:12px">
+            <p style="font-size:12px;color:#888">Arraste fotos aqui ou clique para adicionar</p>
+            <input type="file" id="videoFileInput" accept="image/*" multiple style="display:none">
           </div>
-        </div>
-
-        <div class="control-group" style="margin-top:16px">
-          <div class="control-group-title">Configuracoes da Montagem</div>
-          <label>Duracao por foto (segundos)</label>
-          <input type="number" id="montageDuration" value="3" min="1" max="30">
-          <label>Transicao</label>
-          <select id="montageTransition">
-            <option value="DISSOLVE">Dissolucao</option>
-            <option value="FADE">Fade</option>
-            <option value="WIPE_LEFT">Wipe Esquerda</option>
-            <option value="WIPE_RIGHT">Wipe Direita</option>
-            <option value="SLIDE_LEFT">Slide Esquerda</option>
-            <option value="SLIDE_RIGHT">Slide Direita</option>
-            <option value="ZOOM_IN">Zoom In</option>
-            <option value="ZOOM_OUT">Zoom Out</option>
-            <option value="PUSH_LEFT">Push Esquerda</option>
-            <option value="PUSH_RIGHT">Push Direita</option>
-          </select>
-          <label>Ken Burns (zoom suave)</label>
-          <select id="montageKenBurns">
-            <option value="true">Ativado</option>
-            <option value="false">Desativado</option>
-          </select>
+          <div class="image-grid" id="photoGrid"></div>
+          <div style="font-size:11px;color:#555" id="photoCount">0 fotos adicionadas</div>
         </div>
       </div>
 
-      <!-- Video Panel -->
-      <div class="panel" id="panelVideo">
+      <div class="editor-panel" id="panelSlideshow">
         <div class="control-group">
-          <div class="control-group-title">Formato do Video</div>
-          <label>Proporcao</label>
-          <select id="videoAspect">
-            <option value="LANDSCAPE_16_9">16:9 Landscape</option>
-            <option value="PORTRAIT_9_16">9:16 Reel/Stories</option>
-            <option value="SQUARE_1_1">1:1 Instagram</option>
-            <option value="PORTRAIT_4_5">4:5 Feed</option>
-            <option value="LANDSCAPE_4_3">4:3 Classico</option>
-            <option value="CINEMA_21_9">21:9 Cinematico</option>
-          </select>
-          <label>FPS</label>
-          <select id="videoFps">
-            <option value="24">24 fps (Cinema)</option>
-            <option value="30" selected>30 fps (Padrao)</option>
-            <option value="60">60 fps (Suave)</option>
-          </select>
-        </div>
-
-        <div class="control-group">
-          <div class="control-group-title">Musica de Fundo (opcional)</div>
-          <div class="upload-zone" id="musicUploadZone" style="padding:12px">
-            <p style="font-size:11px">🎵 Arraste musica ou clique</p>
-            <input type="file" id="musicInput" accept="audio/*" style="display:none">
+          <div class="control-group-title">Slideshow</div>
+          <p style="font-size:11px;color:#666;margin-bottom:12px">Crie um video slideshow com transicoes</p>
+          <div class="slider-row"><label>Duracao</label><input type="range" min="1" max="10" value="3" id="slideDuration"><span class="slider-value" id="slideDurationVal">3s</span></div>
+          <div class="slider-row"><label>Transicao</label>
+            <select id="transitionType" style="flex:1;background:#2a2a4a;border:1px solid #3a3a5a;color:#fff;padding:6px 8px;border-radius:4px;font-size:12px">
+              <option value="fade">Fade</option>
+              <option value="none">Sem transicao</option>
+            </select>
           </div>
-          <div id="musicInfo" class="hidden" style="font-size:11px;color:#7c3aed;margin-top:4px"></div>
+          <button class="action-btn primary" id="btnCreateSlideshow" style="width:100%;margin-bottom:8px;padding:10px">&#9654; Criar Slideshow</button>
+          <div class="status-msg" id="slideshowStatus" style="display:none"></div>
         </div>
+      </div>
 
+      <div class="editor-panel" id="panelShort">
         <div class="control-group">
-          <button class="btn btn-primary" id="btnCreateVideo" disabled>
-            🎬 Criar Video
-          </button>
-          <button class="btn btn-secondary" id="btnCreateReel" disabled style="margin-top:8px">
-            📱 Criar Reel (9:16)
-          </button>
+          <div class="control-group-title">Video Short</div>
+          <p style="font-size:11px;color:#666;margin-bottom:12px">Crie um short vertical (TikTok/Reels)</p>
+          <div style="margin-bottom:8px">
+            <textarea id="shortText" placeholder="Texto para overlay (opcional)..." style="width:100%;background:#2a2a4a;border:1px solid #3a3a5a;border-radius:6px;color:#fff;padding:8px;font-size:12px;resize:none;height:50px;font-family:inherit"></textarea>
+          </div>
+          <div class="slider-row"><label>Duracao</label><input type="range" min="3" max="15" value="5" id="shortDuration"><span class="slider-value" id="shortDurationVal">5s</span></div>
+          <button class="action-btn primary" id="btnCreateShort" style="width:100%;margin-bottom:8px;padding:10px">&#9654; Criar Short</button>
+          <div class="status-msg" id="shortStatus" style="display:none"></div>
         </div>
+      </div>
 
-        <div id="videoStatus" class="hidden" style="margin-top:12px;padding:12px;background:#1a1a2e;border-radius:8px;font-size:12px;color:#888">
+      <div class="editor-panel" id="panelMontage">
+        <div class="control-group">
+          <div class="control-group-title">Montagem</div>
+          <p style="font-size:11px;color:#666;margin-bottom:12px">Crie uma montagem com varias fotos em grade</p>
+          <div style="margin-bottom:8px">
+            <label style="color:#aaa;font-size:12px">Layout</label>
+            <select id="montageLayout" style="width:100%;background:#2a2a4a;border:1px solid #3a3a5a;color:#fff;padding:6px 8px;border-radius:4px;font-size:12px;margin-top:4px">
+              <option value="grid_2x2">2x2 (4 fotos)</option>
+              <option value="grid_3x3">3x3 (9 fotos)</option>
+              <option value="grid_4x4">4x4 (16 fotos)</option>
+            </select>
+          </div>
+          <button class="action-btn primary" id="btnCreateMontage" style="width:100%;margin-bottom:8px;padding:10px">&#9654; Criar Montagem</button>
+          <div class="status-msg" id="montageStatus" style="display:none"></div>
         </div>
       </div>
     </div>
 
-    <!-- Canvas Area -->
     <div class="canvas-area">
-      <div class="preview-container" id="previewContainer">
-        <div class="preview-placeholder" id="previewPlaceholder">
-          <div class="icon">🎬</div>
-          <p style="color:#666;margin-bottom:8px">Adicione fotos para criar seu video</p>
-          <p style="color:#444;font-size:12px">Suporta JPG, PNG, WebP</p>
-        </div>
-        <video id="videoPreview" class="hidden" controls></video>
+      <div class="empty-state" id="videoEmptyState">
+        <div style="font-size:64px;margin-bottom:12px">&#127916;</div>
+        <p style="font-size:16px;color:#888">Adicione fotos e crie seu video</p>
+        <p style="font-size:12px;color:#555">Slideshow, Shorts e Montagens</p>
       </div>
-
-      <!-- Timeline -->
-      <div class="timeline-container">
-        <div class="timeline-toolbar">
-          <button id="btnPlayPause" title="Play/Pause">▶</button>
-          <button id="btnStop" title="Parar">⏹</button>
-          <span class="spacer"></span>
-          <span class="time-display" id="timeDisplay">00:00 / 00:00</span>
-          <span class="spacer"></span>
-          <button id="btnDownload" class="hidden" title="Download">📥 Download</button>
-        </div>
-        <div class="timeline-track" id="timelineTrack">
-          <div class="add-clip-btn" id="addClipBtn">
-            <span class="icon">+</span>
-            <span>Adicionar foto</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Status Bar -->
-    <div class="status-bar" style="position:fixed;bottom:0;left:0;right:0">
-      <span class="dot"></span>
-      <span id="statusText">Pronto</span>
-      <span style="flex:1"></span>
-      <span id="clipCount">0 clips</span>
+      <video id="videoPlayer" style="display:none;max-width:90%;max-height:90%;border-radius:4px" controls></video>
     </div>
   </div>
 
   <script>
-    const state = {
-      photos: [],
-      musicFile: null,
-      selectedTemplate: 'single',
-      timeline: [],
-      videoUrl: null,
-    };
+    const videoState = { photos: [] };
 
-    // Tab switching
-    document.querySelectorAll('.tab').forEach(tab => {
-      tab.addEventListener('click', () => {
-        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-        document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-        tab.classList.add('active');
-        document.getElementById(tab.dataset.panel).classList.add('active');
+    const dropZone = document.getElementById('videoDropZone');
+    const fileInput = document.getElementById('videoFileInput');
+    const photoGrid = document.getElementById('photoGrid');
+    const photoCount = document.getElementById('photoCount');
+
+    if (dropZone) {
+      dropZone.addEventListener('click', () => fileInput.click());
+      dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.style.borderColor = '#6c63ff'; });
+      dropZone.addEventListener('dragleave', () => { dropZone.style.borderColor = '#2a2a4a'; });
+      dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropZone.style.borderColor = '#2a2a4a';
+        if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
       });
-    });
+    }
 
-    // Template selection
-    document.querySelectorAll('.template-card').forEach(card => {
-      card.addEventListener('click', () => {
-        document.querySelectorAll('.template-card').forEach(c => c.classList.remove('active'));
-        card.classList.add('active');
-        state.selectedTemplate = card.dataset.template;
+    if (fileInput) {
+      fileInput.addEventListener('change', (e) => {
+        if (e.target.files.length) handleFiles(e.target.files);
       });
-    });
-
-    // File upload
-    const uploadZone = document.getElementById('uploadZone');
-    const fileInput = document.getElementById('fileInput');
-
-    uploadZone.addEventListener('click', () => fileInput.click());
-    uploadZone.addEventListener('dragover', e => { e.preventDefault(); uploadZone.style.borderColor = '#7c3aed'; });
-    uploadZone.addEventListener('dragleave', () => { uploadZone.style.borderColor = '#2a2a4a'; });
-    uploadZone.addEventListener('drop', e => {
-      e.preventDefault();
-      uploadZone.style.borderColor = '#2a2a4a';
-      handleFiles(e.dataTransfer.files);
-    });
-    fileInput.addEventListener('change', e => handleFiles(e.target.files));
-
-    document.getElementById('addClipBtn').addEventListener('click', () => fileInput.click());
-
-    // Music upload
-    const musicZone = document.getElementById('musicUploadZone');
-    const musicInput = document.getElementById('musicInput');
-    musicZone.addEventListener('click', () => musicInput.click());
-    musicInput.addEventListener('change', e => {
-      const file = e.target.files[0];
-      if (file) {
-        state.musicFile = file;
-        document.getElementById('musicInfo').textContent = `🎵 ${file.name}`;
-        document.getElementById('musicInfo').classList.remove('hidden');
-      }
-    });
+    }
 
     function handleFiles(files) {
-      for (const file of files) {
-        if (!file.type.startsWith('image/')) continue;
+      Array.from(files).forEach(file => {
+        if (!file.type.startsWith('image/')) return;
         const reader = new FileReader();
-        reader.onload = e => {
-          const photo = {
-            id: Date.now() + Math.random(),
-            name: file.name,
-            dataUrl: e.target.result,
-            file: file,
-            duration: 3,
-          };
-          state.photos.push(photo);
-          updateUI();
+        reader.onload = (e) => {
+          videoState.photos.push({ file, dataUrl: e.target.result });
+          renderPhotoGrid();
         };
         reader.readAsDataURL(file);
-      }
-    }
-
-    function updateUI() {
-      document.getElementById('photoCount').textContent = state.photos.length;
-      document.getElementById('clipCount').textContent = `${state.photos.length} clips`;
-
-      const grid = document.getElementById('photoGrid');
-      grid.innerHTML = '';
-      state.photos.forEach((p, i) => {
-        const div = document.createElement('div');
-        div.className = 'photo-thumb';
-        div.innerHTML = `
-          <img src="${p.dataUrl}" alt="${p.name}">
-          <div class="remove" onclick="removePhoto(${i})">&times;</div>
-          <div class="duration-badge">${p.duration}s</div>
-        `;
-        grid.appendChild(div);
       });
+    }
 
-      // Timeline
-      const track = document.getElementById('timelineTrack');
-      track.innerHTML = '';
-      state.photos.forEach((p, i) => {
-        const clip = document.createElement('div');
-        clip.className = 'timeline-clip';
-        clip.innerHTML = `
-          <img src="${p.dataUrl}">
-          <div class="clip-label">${p.name}</div>
-          <div class="clip-duration">${p.duration}s</div>
-          ${i > 0 ? '<div class="transition-icon">✨</div>' : ''}
-        `;
-        clip.onclick = () => editClip(i);
-        track.appendChild(clip);
+    function renderPhotoGrid() {
+      photoGrid.innerHTML = '';
+      videoState.photos.forEach((photo, i) => {
+        const img = document.createElement('img');
+        img.src = photo.dataUrl;
+        img.className = 'selected';
+        img.addEventListener('click', () => {
+          videoState.photos.splice(i, 1);
+          renderPhotoGrid();
+        });
+        photoGrid.appendChild(img);
       });
-
-      const addBtn = document.createElement('div');
-      addBtn.className = 'add-clip-btn';
-      addBtn.innerHTML = '<span class="icon">+</span><span>Adicionar</span>';
-      addBtn.onclick = () => fileInput.click();
-      track.appendChild(addBtn);
-
-      const canCreate = state.photos.length > 0;
-      document.getElementById('btnCreateVideo').disabled = !canCreate;
-      document.getElementById('btnCreateReel').disabled = !canCreate;
-
-      document.getElementById('statusText').textContent =
-        state.photos.length > 0 ? `${state.photos.length} fotos prontas` : 'Pronto';
+      photoCount.textContent = `${videoState.photos.length} foto(s) adicionada(s)`;
+      document.getElementById('videoEmptyState').style.display = videoState.photos.length ? 'none' : 'block';
+      document.getElementById('videoPlayer').style.display = 'none';
     }
 
-    function removePhoto(idx) {
-      state.photos.splice(idx, 1);
-      updateUI();
+    // Upload photos to server
+    async function uploadPhotos() {
+      const paths = [];
+      for (const photo of videoState.photos) {
+        const resp = await fetch('/api/photo/upload', {
+          method: 'POST',
+          body: (() => {
+            const fd = new FormData();
+            fd.append('file', photo.file, photo.file.name);
+            return fd;
+          })(),
+        });
+        const data = await resp.json();
+        if (data.path) paths.push(data.path);
+      }
+      return paths;
     }
 
-    function editClip(idx) {
-      const photo = state.photos[idx];
-      const newDur = prompt(`Duracao para "${photo.name}" (segundos):`, photo.duration);
-      if (newDur && !isNaN(newDur)) {
-        photo.duration = Math.max(1, Math.min(30, parseFloat(newDur)));
-        updateUI();
-      }
+    function showStatus(el, msg, type) {
+      el.style.display = 'block';
+      el.textContent = msg;
+      el.className = 'status-msg ' + (type || '');
     }
 
-    // Create video
-    document.getElementById('btnCreateVideo').addEventListener('click', () => createVideo('standard'));
-    document.getElementById('btnCreateReel').addEventListener('click', () => createVideo('reel'));
+    // Slideshow
+    document.getElementById('btnCreateSlideshow').addEventListener('click', async () => {
+      if (!videoState.photos.length) return;
+      const btn = document.getElementById('btnCreateSlideshow');
+      const status = document.getElementById('slideshowStatus');
+      btn.disabled = true;
+      btn.textContent = '⏳ Criando...';
+      showStatus(status, 'Enviando fotos...', '');
 
-    async function createVideo(mode) {
-      if (state.photos.length === 0) return;
+      const paths = await uploadPhotos();
+      if (!paths.length) { showStatus(status, 'Erro ao enviar fotos', 'error'); btn.disabled = false; btn.textContent = '▶ Criar Slideshow'; return; }
 
-      const statusEl = document.getElementById('videoStatus');
-      statusEl.classList.remove('hidden');
-      statusEl.innerHTML = '<span class="processing">⏳ Enviando fotos e processando video...</span>';
-      document.getElementById('statusText').textContent = 'Processando video...';
+      const duration = parseFloat(document.getElementById('slideDuration').value);
+      const transition = document.getElementById('transitionType').value;
 
-      // Upload photos first
-      const uploadedPaths = [];
-      for (const photo of state.photos) {
-        const fd = new FormData();
-        fd.append('file', photo.file, photo.name);
-        try {
-          const resp = await fetch('/api/photo/upload', { method: 'POST', body: fd });
-          const data = await resp.json();
-          if (data.path) uploadedPaths.push(data.path);
-        } catch (e) {
-          console.error('Upload failed:', e);
-        }
-      }
-
-      if (uploadedPaths.length === 0) {
-        statusEl.innerHTML = '❌ Falha ao enviar fotos';
-        return;
-      }
-
-      const endpoint = mode === 'reel' ? '/api/video/reel' : '/api/video/create';
-      const body = {
-        image_paths: uploadedPaths,
-        output_name: `video_${Date.now()}`,
-        duration_per_photo: parseFloat(document.getElementById('montageDuration').value) || 3,
-        transition: document.getElementById('montageTransition').value,
-        aspect_ratio: document.getElementById('videoAspect').value,
-        ken_burns: document.getElementById('montageKenBurns').value === 'true',
-        fps: parseInt(document.getElementById('videoFps').value) || 30,
-      };
-
+      showStatus(status, 'Gerando video...', '');
       try {
-        const resp = await fetch(endpoint, {
+        const resp = await fetch('/api/video/slideshow', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ image_paths: paths, slide_duration: duration, transition }),
         });
         const result = await resp.json();
-
-        if (result.success && result.video_url) {
-          state.videoUrl = result.video_url;
-          const videoEl = document.getElementById('videoPreview');
-          videoEl.src = result.video_url;
-          videoEl.classList.remove('hidden');
-          document.getElementById('previewPlaceholder').classList.add('hidden');
-          document.getElementById('btnDownload').classList.remove('hidden');
-          document.getElementById('btnDownload').onclick = () => {
-            const a = document.createElement('a');
-            a.href = result.video_url;
-            a.download = `mythos_video_${Date.now()}.mp4`;
-            a.click();
-          };
-          statusEl.innerHTML = `✅ Video criado com sucesso!<br><a href="${result.video_url}" target="_blank" style="color:#7c3aed">Abrir video</a>`;
-          document.getElementById('statusText').textContent = 'Video pronto!';
+        if (result.success) {
+          showStatus(status, `✅ ${result.message}`, 'success');
+          document.getElementById('videoPlayer').src = `/api/video/download/${result.output_path.split('/').pop().split('\\').pop()}`;
+          document.getElementById('videoPlayer').style.display = 'block';
+          document.getElementById('videoEmptyState').style.display = 'none';
         } else {
-          statusEl.innerHTML = `❌ Erro: ${result.error || 'Falha ao criar video'}`;
-          document.getElementById('statusText').textContent = 'Erro ao criar video';
+          showStatus(status, `❌ ${result.message}`, 'error');
         }
       } catch (e) {
-        statusEl.innerHTML = `❌ Erro: ${e.message}`;
-        document.getElementById('statusText').textContent = 'Erro de conexao';
+        showStatus(status, `❌ Erro: ${e.message}`, 'error');
       }
-    }
+      btn.disabled = false;
+      btn.textContent = '▶ Criar Slideshow';
+    });
+
+    // Short
+    document.getElementById('btnCreateShort').addEventListener('click', async () => {
+      if (!videoState.photos.length) return;
+      const btn = document.getElementById('btnCreateShort');
+      const status = document.getElementById('shortStatus');
+      btn.disabled = true;
+      btn.textContent = '⏳ Criando...';
+      showStatus(status, 'Enviando foto...', '');
+
+      const paths = await uploadPhotos();
+      const text = document.getElementById('shortText').value || '';
+      const duration = parseFloat(document.getElementById('shortDuration').value);
+
+      showStatus(status, 'Gerando short...', '');
+      try {
+        const resp = await fetch('/api/video/short', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image_path: paths[0], text, duration }),
+        });
+        const result = await resp.json();
+        if (result.success) {
+          showStatus(status, `✅ ${result.message}`, 'success');
+          document.getElementById('videoPlayer').src = `/api/video/download/${result.output_path.split('/').pop().split('\\').pop()}`;
+          document.getElementById('videoPlayer').style.display = 'block';
+          document.getElementById('videoEmptyState').style.display = 'none';
+        } else {
+          showStatus(status, `❌ ${result.message}`, 'error');
+        }
+      } catch (e) {
+        showStatus(status, `❌ Erro: ${e.message}`, 'error');
+      }
+      btn.disabled = false;
+      btn.textContent = '▶ Criar Short';
+    });
+
+    // Montage
+    document.getElementById('btnCreateMontage').addEventListener('click', async () => {
+      if (!videoState.photos.length) return;
+      const btn = document.getElementById('btnCreateMontage');
+      const status = document.getElementById('montageStatus');
+      btn.disabled = true;
+      btn.textContent = '⏳ Criando...';
+      showStatus(status, 'Enviando fotos...', '');
+
+      const paths = await uploadPhotos();
+      const layout = document.getElementById('montageLayout').value;
+
+      showStatus(status, 'Gerando montagem...', '');
+      try {
+        const resp = await fetch('/api/video/montage', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image_paths: paths, layout }),
+        });
+        const result = await resp.json();
+        if (result.success) {
+          showStatus(status, `✅ ${result.message}`, 'success');
+          document.getElementById('videoPlayer').src = `/api/video/download/${result.output_path.split('/').pop().split('\\').pop()}`;
+          document.getElementById('videoPlayer').style.display = 'block';
+          document.getElementById('videoEmptyState').style.display = 'none';
+        } else {
+          showStatus(status, `❌ ${result.message}`, 'error');
+        }
+      } catch (e) {
+        showStatus(status, `❌ Erro: ${e.message}`, 'error');
+      }
+      btn.disabled = false;
+      btn.textContent = '▶ Criar Montagem';
+    });
+
+    // Tab switching
+    document.querySelectorAll('.editor-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.editor-tab').forEach(t => t.classList.remove('active'));
+        tab.classList.add('active');
+        document.querySelectorAll('.editor-panel').forEach(p => p.classList.remove('active'));
+        const panel = document.getElementById(tab.dataset.panel);
+        if (panel) panel.classList.add('active');
+      });
+    });
+
+    // Slider value displays
+    document.getElementById('slideDuration').addEventListener('input', function() {
+      document.getElementById('slideDurationVal').textContent = this.value + 's';
+    });
+    document.getElementById('shortDuration').addEventListener('input', function() {
+      document.getElementById('shortDurationVal').textContent = this.value + 's';
+    });
   </script>
 </body>
 </html>
