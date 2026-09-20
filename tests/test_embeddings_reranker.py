@@ -94,6 +94,57 @@ def test_reranker_falls_back_when_tei_unavailable(monkeypatch) -> None:
     assert Reranker().rerank("consulta", ["doc a"]) is None
 
 
+def test_embeddings_client_circuit_opens_after_failure(monkeypatch) -> None:
+    """A failed remote call must stop paying the connect timeout afterwards."""
+    calls = {"count": 0}
+
+    def fake_post(url, json, timeout):  # noqa: A002
+        calls["count"] += 1
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr("core.embeddings_client.httpx.post", fake_post)
+    monkeypatch.setattr(config, "EMBEDDINGS_BACKEND", "auto")
+
+    client = EmbeddingsClient(url="http://tei:8080")
+    assert client.embed(["a"]) is None
+    assert client.embed(["b"]) is None
+    assert calls["count"] == 1
+
+
+def test_reranker_circuit_opens_after_failure(monkeypatch) -> None:
+    """A down reranker must be skipped instead of retried on every query."""
+    calls = {"count": 0}
+
+    def fake_post(url, json, timeout):  # noqa: A002
+        calls["count"] += 1
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(config, "RAG_RERANK_ENABLED", True)
+    monkeypatch.setattr(config, "RAG_RERANK_BACKEND", "auto")
+    monkeypatch.setattr("core.reranker.httpx.post", fake_post)
+
+    reranker = Reranker()
+    assert reranker.rerank("consulta", ["doc a"]) is None
+    assert reranker.rerank("consulta", ["doc a"]) is None
+    assert calls["count"] == 1
+
+
+def test_reranker_auto_never_loads_local_encoder(monkeypatch) -> None:
+    """``auto`` must not silently fall back to the heavy local cross-encoder."""
+    monkeypatch.setattr(config, "RAG_RERANK_ENABLED", True)
+    monkeypatch.setattr(config, "RAG_RERANK_BACKEND", "auto")
+    monkeypatch.setattr("core.reranker.httpx.post", lambda *a, **k: _raise_connect())
+
+    reranker = Reranker()
+    monkeypatch.setattr(reranker, "_rerank_local", lambda *a, **k: pytest.fail("local encoder must not run in auto"))
+
+    assert reranker.rerank("consulta", ["doc a"]) is None
+
+
+def _raise_connect():
+    raise httpx.ConnectError("down")
+
+
 def test_reranker_disabled_returns_none(monkeypatch) -> None:
     """Disabling reranking short-circuits without any backend call."""
     monkeypatch.setattr(config, "RAG_RERANK_ENABLED", False)

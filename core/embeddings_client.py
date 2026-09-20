@@ -8,6 +8,7 @@ back to its in-process encoder instead of blocking a request.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Optional
 
 import httpx
@@ -32,6 +33,8 @@ class EmbeddingsClient:
         self.model = model or getattr(config, "EMBEDDINGS_MODEL", "intfloat/multilingual-e5-small")
         self.timeout = float(timeout or getattr(config, "EMBEDDINGS_TIMEOUT", 2.0))
         self.batch_size = max(1, int(batch_size or getattr(config, "EMBEDDINGS_BATCH_SIZE", 32)))
+        self._cooldown_seconds = float(getattr(config, "EMBEDDINGS_COOLDOWN", 30.0))
+        self._unavailable_until = 0.0
         self._available: Optional[bool] = None
 
     def is_enabled(self) -> bool:
@@ -57,6 +60,11 @@ class EmbeddingsClient:
             return []
         if not self.is_enabled():
             return None
+        if time.monotonic() < self._unavailable_until:
+            # Circuit open: skip the network instead of paying the connect
+            # timeout on every request while the server is down.
+            performance_metrics.increment("embeddings_remote_skipped_total")
+            return None
 
         vectors: list[list[float]] = []
         try:
@@ -74,11 +82,13 @@ class EmbeddingsClient:
                 vectors.extend([[float(value) for value in row] for row in payload])
         except (httpx.HTTPError, ValueError, TypeError) as exc:
             self._available = False
+            self._unavailable_until = time.monotonic() + self._cooldown_seconds
             performance_metrics.increment("embeddings_remote_failures_total")
             logger.warning("TEI embeddings indisponivel (%s); usando fallback local", exc)
             return None
 
         self._available = True
+        self._unavailable_until = 0.0
         performance_metrics.increment("embeddings_remote_calls_total")
         performance_metrics.increment("embeddings_vectors_total", len(vectors))
         return vectors

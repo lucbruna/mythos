@@ -1,14 +1,21 @@
 """Multilingual reranker for the RAG pipeline.
 
-Preferred backend is a TEI ``/rerank`` endpoint (no local download, fail fast).
-An in-process cross-encoder is supported as a fallback. Scoring is applied only
-to the top-k candidates to keep latency bounded; when no backend is usable the
-caller keeps its lexical/heuristic ranking.
+Backends:
+
+* ``auto`` / ``tei`` / ``remote`` — a TEI ``/rerank`` endpoint (no local
+  download, fails fast). ``auto`` never falls back to the in-process model
+  because loading it on the request path costs seconds per query on CPU.
+* ``local`` — an explicitly opt-in in-process cross-encoder.
+* ``off`` — reranking disabled.
+
+Scoring is applied only to the top-k candidates to keep latency bounded; when
+no backend is usable the caller keeps its lexical/heuristic ranking.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from typing import Optional, Sequence
 
 import httpx
@@ -35,6 +42,8 @@ class Reranker:
         self.top_k = max(1, int(top_k or getattr(config, "RAG_RERANK_TOP_K", 10)))
         self._encoder = None
         self._encoder_failed = False
+        self._cooldown_seconds = float(getattr(config, "RAG_RERANK_COOLDOWN", 30.0))
+        self._unavailable_until = 0.0
 
     def is_enabled(self) -> bool:
         """Return whether reranking is enabled by configuration."""
@@ -55,15 +64,21 @@ class Reranker:
         """
         if not query or not documents or not self.is_enabled():
             return None
+        if time.monotonic() < self._unavailable_until:
+            # Circuit open: skip the network entirely instead of paying the
+            # connect timeout on every request while the server is down.
+            performance_metrics.increment("rag_rerank_skipped_total")
+            return None
 
         backend = getattr(config, "RAG_RERANK_BACKEND", "auto")
         if backend in ("auto", "tei", "remote"):
             scores = self._rerank_tei(query, list(documents))
             if scores is not None:
                 return scores
-            if backend == "tei":
-                return None
-        if backend in ("auto", "local"):
+            # ``auto`` never loads a multi-GB cross-encoder on the request path:
+            # the local backend stays an explicit opt-in (``RAG_RERANK_BACKEND=local``).
+            return None
+        if backend == "local":
             return self._rerank_local(query, list(documents))
         return None
 
@@ -83,9 +98,11 @@ class Reranker:
             scores = [by_index[index] for index in range(len(documents))]
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             performance_metrics.increment("rag_rerank_remote_failures_total")
+            self._unavailable_until = time.monotonic() + self._cooldown_seconds
             logger.debug("TEI reranker indisponivel (%s)", exc)
             return None
 
+        self._unavailable_until = 0.0
         performance_metrics.increment("rag_rerank_remote_calls_total")
         return scores
 

@@ -160,13 +160,14 @@ RAG_HYBRID_SEARCH = True
 RAG_HYBRID_WEIGHT_DENSE = 0.6
 RAG_HYBRID_WEIGHT_SPARSE = 0.4
 RAG_RERANK_ENABLED = os.environ.get("RAG_RERANK_ENABLED", "true").lower() == "true"
-RAG_RERANK_BACKEND = os.environ.get("RAG_RERANK_BACKEND", "auto")  # auto | tei | local | off
+RAG_RERANK_BACKEND = os.environ.get("RAG_RERANK_BACKEND", "auto")  # auto=tei | local | off
 RAG_RERANK_URL = os.environ.get("RAG_RERANK_URL", "http://127.0.0.1:8081")
 RAG_RERANK_MODEL = os.environ.get("RAG_RERANK_MODEL", "BAAI/bge-reranker-v2-m3")
 RAG_RERANK_TOP_K = int(os.environ.get("RAG_RERANK_TOP_K", "10"))
 RAG_RERANK_TIMEOUT = float(os.environ.get("RAG_RERANK_TIMEOUT", "2.0"))
 RAG_RERANK_MAX_LENGTH = int(os.environ.get("RAG_RERANK_MAX_LENGTH", "512"))
 RAG_RERANK_WEIGHT = float(os.environ.get("RAG_RERANK_WEIGHT", "0.7"))
+RAG_RERANK_COOLDOWN = float(os.environ.get("RAG_RERANK_COOLDOWN", "30.0"))
 
 # ═══ Dedicated Embeddings Server (TEI) ═══
 EMBEDDINGS_BACKEND = os.environ.get("EMBEDDINGS_BACKEND", "auto")  # auto | tei | local | off
@@ -174,6 +175,7 @@ EMBEDDINGS_URL = os.environ.get("EMBEDDINGS_URL", "http://127.0.0.1:8080")
 EMBEDDINGS_MODEL = os.environ.get("EMBEDDINGS_MODEL", "intfloat/multilingual-e5-small")
 EMBEDDINGS_TIMEOUT = float(os.environ.get("EMBEDDINGS_TIMEOUT", "2.0"))
 EMBEDDINGS_BATCH_SIZE = int(os.environ.get("EMBEDDINGS_BATCH_SIZE", "32"))
+EMBEDDINGS_COOLDOWN = float(os.environ.get("EMBEDDINGS_COOLDOWN", "30.0"))
 RAG_MAX_SOURCES = 5
 RAG_CONTEXT_STRATEGY = "dynamic"  # dynamic | fixed | sliding_window
 RAG_SLIDING_WINDOW_SIZE = 4096
