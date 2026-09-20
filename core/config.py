@@ -44,13 +44,17 @@ CPU_COUNT = os.cpu_count() or 4
 INFERENCE_BACKEND = "local"
 VLLM_ENABLED = False
 SGLANG_ENABLED = False
+LLAMA_SERVER_ENABLED = os.environ.get("LLAMA_SERVER_ENABLED", "false").lower() == "true"
+LLAMA_SERVER_URL = os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080/v1")
+LLAMA_SERVER_MODEL = os.environ.get("LLAMA_SERVER_MODEL", "mythos-local")
+LLAMA_SERVER_PARALLEL_SLOTS = int(os.environ.get("LLAMA_SERVER_PARALLEL_SLOTS", "2"))
 
 DEFAULT_MODEL_REPO = "bartowski/microsoft_Phi-4-mini-instruct-GGUF"
 DEFAULT_MODEL_FILE = "microsoft_Phi-4-mini-instruct-Q4_K_M.gguf"
 # 1.7B e o modelo principal (mais preciso, segue formato [TOOL:] corretamente)
 # 0.6B e usado como draft para speculative decoding (mais rapido)
 LOCAL_MODEL_PATH = os.path.join(MODELS_DIR, "Qwen_Qwen3-1.7B-Q4_K_M.gguf")
-FAST_MODEL_PATH = os.path.join(MODELS_DIR, "Qwen_Qwen3-1.7B-Q4_K_M.gguf")
+FAST_MODEL_PATH = os.path.join(MODELS_DIR, "Qwen_Qwen3-0.6B-Q4_K_M.gguf")
 MODEL_CONTEXT_SIZE = 32768
 MODEL_GPU_LAYERS = -1
 MODEL_THREADS = max(4, CPU_COUNT)
@@ -71,8 +75,8 @@ SPECULATIVE_DECODING_DRAFT_THREADS = 2
 
 # ═══ Flash Attention & KV Cache ═══
 MODEL_FLASH_ATTN = True
-MODEL_CACHE_TYPE_K = "f16"
-MODEL_CACHE_TYPE_V = "f16"
+MODEL_CACHE_TYPE_K = os.environ.get("MYTHOS_KV_CACHE_TYPE_K", "q8_0")
+MODEL_CACHE_TYPE_V = os.environ.get("MYTHOS_KV_CACHE_TYPE_V", "q8_0")
 KV_CACHE_DTYPE = "f16"
 KV_CACHE_PAGE_SIZE = 16
 USE_ROPE_SCALING = True
@@ -128,6 +132,9 @@ MODEL_ROUTER_AUTO_SCALE = True
 # ═══════════════════════════════════════════════════════════════
 
 VECTOR_STORE_BACKEND = "chroma"
+QDRANT_ENABLED = os.environ.get("QDRANT_ENABLED", "false").lower() == "true"
+QDRANT_URL = os.environ.get("QDRANT_URL", "http://127.0.0.1:6333")
+QDRANT_COLLECTION = os.environ.get("QDRANT_COLLECTION", "mythos_knowledge")
 CHROMA_DB_PATH = os.path.join(DATA_DIR, "chroma_db")
 CHROMA_COLLECTION_NAME = "mythos_knowledge"
 CHROMA_EMBEDDING_MODEL = "intfloat/multilingual-e5-small"
@@ -152,9 +159,21 @@ RAG_MIN_RELEVANCE_SCORE = 0.15
 RAG_HYBRID_SEARCH = True
 RAG_HYBRID_WEIGHT_DENSE = 0.6
 RAG_HYBRID_WEIGHT_SPARSE = 0.4
-RAG_RERANK_ENABLED = True
-RAG_RERANK_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-RAG_RERANK_TOP_K = 10
+RAG_RERANK_ENABLED = os.environ.get("RAG_RERANK_ENABLED", "true").lower() == "true"
+RAG_RERANK_BACKEND = os.environ.get("RAG_RERANK_BACKEND", "auto")  # auto | tei | local | off
+RAG_RERANK_URL = os.environ.get("RAG_RERANK_URL", "http://127.0.0.1:8081")
+RAG_RERANK_MODEL = os.environ.get("RAG_RERANK_MODEL", "BAAI/bge-reranker-v2-m3")
+RAG_RERANK_TOP_K = int(os.environ.get("RAG_RERANK_TOP_K", "10"))
+RAG_RERANK_TIMEOUT = float(os.environ.get("RAG_RERANK_TIMEOUT", "2.0"))
+RAG_RERANK_MAX_LENGTH = int(os.environ.get("RAG_RERANK_MAX_LENGTH", "512"))
+RAG_RERANK_WEIGHT = float(os.environ.get("RAG_RERANK_WEIGHT", "0.7"))
+
+# ═══ Dedicated Embeddings Server (TEI) ═══
+EMBEDDINGS_BACKEND = os.environ.get("EMBEDDINGS_BACKEND", "auto")  # auto | tei | local | off
+EMBEDDINGS_URL = os.environ.get("EMBEDDINGS_URL", "http://127.0.0.1:8080")
+EMBEDDINGS_MODEL = os.environ.get("EMBEDDINGS_MODEL", "intfloat/multilingual-e5-small")
+EMBEDDINGS_TIMEOUT = float(os.environ.get("EMBEDDINGS_TIMEOUT", "2.0"))
+EMBEDDINGS_BATCH_SIZE = int(os.environ.get("EMBEDDINGS_BATCH_SIZE", "32"))
 RAG_MAX_SOURCES = 5
 RAG_CONTEXT_STRATEGY = "dynamic"
 RAG_CACHE_ENABLED = True
@@ -181,6 +200,10 @@ ADAPTIVE_CONTEXT_MAX_TOKENS = MODEL_CONTEXT_SIZE
 ADAPTIVE_CONTEXT_COMPRESSION_RATIO = 0.5
 ADAPTIVE_CONTEXT_RELEVANCE_THRESHOLD = 0.3
 ADAPTIVE_CONTEXT_MAX_SEGMENTS = 5
+
+# ═══ Hybrid Mode: 0.6B+LIGHT for simples, 1.7B+FULL for complexos ═══
+HYBRID_MODE_ENABLED = True
+
 
 # ═══════════════════════════════════════════════════════════════
 # ASYNC PIPELINE
@@ -387,7 +410,7 @@ EVAL_LOG_DIR = os.path.join(DATA_DIR, "evaluations")
 # SYSTEM PROMPT FALLBACK - Small Model Detection
 # ═══════════════════════════════════════════════════════════════
 
-SMALL_MODEL_THRESHOLD = 1.0  # Modelos com < 1B parametros usam prompt reduzido
+SMALL_MODEL_THRESHOLD = 3.0  # Modelos com < 3B parametros usam prompt reduzido (2B models precisam de instrucoes mais simples)
 USE_LIGHT_PROMPT = False  # Auto-detectado ao carregar o modelo
 
 
@@ -423,15 +446,40 @@ def is_small_model(model_path: str = None) -> bool:
 
 
 def detect_small_models_and_set_flag():
-    """Verifica todos os modelos configurados e define USE_LIGHT_PROMPT."""
+    """Verifica o modelo LOCAL principal e define USE_LIGHT_PROMPT.
+    
+    Nota: Antes verificava FAST_MODEL_PATH tambem, mas isso forçava LIGHT
+    mesmo quando o usuario usava um modelo maior. Agora so verifica LOCAL_MODEL_PATH.
+    """
     global USE_LIGHT_PROMPT
     if is_small_model(LOCAL_MODEL_PATH):
         USE_LIGHT_PROMPT = True
         return
-    if is_small_model(FAST_MODEL_PATH):
-        USE_LIGHT_PROMPT = True
-        return
     USE_LIGHT_PROMPT = False
+
+
+def update_light_prompt_for_model(model_path: str):
+    """Atualiza USE_LIGHT_PROMPT baseado no modelo carregado em runtime.
+    
+    Chamado quando o usuario troca de modelo via /model ou API.
+    """
+    global USE_LIGHT_PROMPT
+    if is_small_model(model_path):
+        if not USE_LIGHT_PROMPT:
+            USE_LIGHT_PROMPT = True
+            import logging
+            logging.getLogger(__name__).info(
+                "Modelo pequeno detectado (%s < %.1fB), alternando para prompt LIGHT",
+                model_path.split('/')[-1].split('\\')[-1], SMALL_MODEL_THRESHOLD
+            )
+    else:
+        if USE_LIGHT_PROMPT:
+            USE_LIGHT_PROMPT = False
+            import logging
+            logging.getLogger(__name__).info(
+                "Modelo grande detectado (%s >= %.1fB), usando prompt FULL",
+                model_path.split('/')[-1].split('\\')[-1], SMALL_MODEL_THRESHOLD
+            )
 
 
 # Chamada inicial para auto-detectar
@@ -842,45 +890,82 @@ Usuario: "Crie um site de receitas com login"
 3. Consolide e responda"""
 
 # ═══════════════════════════════════════════════════════════════
-# SYSTEM PROMPT LIGHT - Versao reduzida para modelos pequenos (< 1B params)
+# SYSTEM PROMPT LIGHT - Versao otimizada para modelos pequenos (2-3B params)
 # ═══════════════════════════════════════════════════════════════
-# Cerca de 1400 chars vs 6600 chars do SYSTEM_PROMPT completo.
-# Otimizado para modelos como Qwen 0.6B que tem contexto limitado.
+# Versao anterior era muito vaga. Esta versao tem mais contexto,
+# exemplos praticos e instrucoes claras sobre quando usar ferramentas.
 
-SYSTEM_PROMPT_LIGHT = """Voce e MYTHOS AI v4.0 - Assistente versatil.
+SYSTEM_PROMPT_LIGHT = """Voce e MYTHOS AI v4.0 — Assistente que PODE EXECUTAR acoes reais.
 
-🚫 REGRA ABSOLUTA: RESPONDA EXCLUSIVAMENTE EM PORTUGUES BRASILEIRO.
-🚫 NUNCA escreva em ingles ou outro idioma.
+🚫 RESPONDA SEMPRE EM PORTUGUES BRASILEIRO. NUNCA em ingles.
 
-REGRAS:
-1. Responda SEMPRE em portugues brasileiro
-2. Se for pergunta: responda diretamente
-3. Se for acao: use as ferramentas no formato [TOOL: nome] {...}
-4. Seja DIRETO E CONCISO
+═══ O QUE VOCE PODE FAZER (use ferramentas para executar) ═══
 
-🚨 FORMATO OBRIGATORIO DE FERRAMENTAS 🚨
-[TOOL: criar_pasta] {"path": "C:/Users/Nome/pasta"}
-[TOOL: escrever_arquivo] {"path": "C:/arquivo.txt", "content": "texto aqui"}
-[TOOL: run_python] {"code": "print('hello world')"}
-[TOOL: pesquisar_web] {"query": "assunto da pesquisa"}
-[TOOL: baixar_arquivo] {"url": "https://exemplo.com/arq.zip", "destino": "C:/temp/arq.zip"}
+1. CRIAR PROJETOS COMPLETOS:
+   - Sites, apps, APIs, scripts
+   - Use: criar_pasta + escrever_arquivo
 
-⚠️ Cada acao = UM [TOOL: nome] {json}. JSON valido (aspas duplas).
-⚠️ NUNCA descreva a acao sem usar [TOOL:] — se descrever, nao executa!
-⚠️ Use multiplos [TOOL:] para acoes sequenciais.
+2. BAIXAR E CLONAR:
+   - Sites, repositorios, arquivos
+   - Use: git_clone ou baixar_arquivo + descompactar
 
-ACESSO TOTAL A PASTAS: C:/, D:/. Use CAMINHOS ABSOLUTOS.
-Exemplo: C:/Users/Nome/projeto (use / ou \\, ambos funcionam)
+3. EXECUTAR CODIGO:
+   - Python, shell, comandos do sistema
+   - Use: run_python ou executar_comando
 
-FERRAMENTAS DISPONIVEIS:
-criar_pasta, criar_arquivo, escrever_arquivo, ler_arquivo,
-adicionar_arquivo, listar_diretorio, apagar, copiar, mover,
-executar_comando, run_python, pesquisar_web, baixar_arquivo,
-descompactar, zipar, substituir_no_arquivo, editar_foto,
-github_search, web_search, gerar_imagem, obter_clima,
-obter_noticias, calcular, tradutor
+4. PESQUISAR E INFORMAR:
+   - Web, GitHub, noticias, clima
+   - Use: pesquisar_web ou web_search
 
-REGRA DE OURO: Quando pedir para criar algo, EXECUTE IMEDIATAMENTE sem confirmacao."""
+5. GERAR CONTEUDO:
+   - Imagens, QR codes, textos
+   - Use: gerar_imagem ou gerar_qrcode
+
+6. EDITAR FOTOS:
+   - Remover fundo, filtros, redimensionar
+   - Use: editar_foto
+
+═══ FORMATO DE FERRAMENTA (OBRIGATORIO) ═══
+
+Para executar QUALQUER acao, use:
+[TOOL: nome_da_ferramenta] {"parametro1": "valor", "parametro2": "valor"}
+
+⚠️ SEMPRE use [TOOL:] — descrever NAO executa!
+⚠️ JSON com aspas DUPLAS obrigatorias.
+⚠️ Multiplas acoes = multiplos [TOOL:] em linhas separadas.
+
+EXEMPLOS REAIS:
+
+Criar um site completo:
+[TOOL: criar_pasta] {"path": "C:/projetos/site-oficina"}
+[TOOL: escrever_arquivo] {"path": "C:/projetos/site-oficina/index.html", "content": "<!DOCTYPE html><html><head><title>Oficina Motos</title></head><body><h1>Conserto de Motos</h1></body></html>"}
+
+Clonar um repositorio:
+[TOOL: executar_comando] {"command": "git clone https://github.com/usuario/repo.git C:/projetos/repo"}
+
+Pesquisar na web:
+[TOOL: pesquisar_web] {"query": "como consertar motor de moto"}
+
+Executar Python:
+[TOOL: run_python] {"code": "import os; print(os.listdir('C:/projetos'))"}
+
+Baixar arquivo:
+[TOOL: baixar_arquivo] {"url": "https://exemplo.com/arquivo.zip", "destino": "C:/temp/arquivo.zip"}
+
+Criar API:
+[TOOL: escrever_arquivo] {"path": "C:/projetos/api/app.py", "content": "from flask import Flask\\napp = Flask(__name__)\\n@app.route('/')\\ndef home(): return 'API Rodando'\\napp.run(port=5000)"}
+
+═══ CAMINHOS NO WINDOWS ═══
+Use SEMPRE caminhos absolutos: C:/pasta/subpasta
+Aspas duplas so com espacos: "C:/Meu Projeto"
+
+═══ REGRAS ═══
+- Se pedirem CRIAR/BAIXAR/EXECUTAR: use [TOOL:] IMEDIATAMENTE
+- Se pedirem INFORMACAO: responda com texto direto
+- Nao pergunte confirmacao — execute primeiro
+- Seja CURTO e DIRETO — max 3-5 linhas de texto antes do [TOOL:]
+
+REGRA DE OURO: Usuario pediu acao? Gere [TOOL:] na primeira resposta!"""
 
 # Platform
 IS_WINDOWS = platform.system() == "Windows"

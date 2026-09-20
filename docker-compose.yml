@@ -1,0 +1,144 @@
+version: "3.9"
+
+services:
+  app:
+    build: .
+    container_name: mythos-app
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./logs:/app/logs
+      - ./.env:/app/.env:ro
+    environment:
+      - MYTHOS_MODE=${MYTHOS_MODE:-auto}
+      - MYTHOS_VOICE_ENABLED=false
+      - REDIS_URL=redis://redis:6379/0
+      - CHROMA_HOST=chromadb
+      - LLAMA_SERVER_ENABLED=${LLAMA_SERVER_ENABLED:-false}
+      - LLAMA_SERVER_URL=${LLAMA_SERVER_URL:-http://llama-server:8080/v1}
+      - LLAMA_SERVER_MODEL=${LLAMA_SERVER_MODEL:-mythos-local}
+      - QDRANT_ENABLED=${QDRANT_ENABLED:-false}
+      - QDRANT_URL=${QDRANT_URL:-http://qdrant:6333}
+      - EMBEDDINGS_BACKEND=${EMBEDDINGS_BACKEND:-auto}
+      - EMBEDDINGS_URL=${EMBEDDINGS_URL:-http://tei-embeddings:8080}
+      - EMBEDDINGS_MODEL=${EMBEDDINGS_MODEL:-intfloat/multilingual-e5-small}
+      - RAG_RERANK_BACKEND=${RAG_RERANK_BACKEND:-auto}
+      - RAG_RERANK_URL=${RAG_RERANK_URL:-http://tei-reranker:8080}
+      - RAG_RERANK_MODEL=${RAG_RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
+    depends_on:
+      redis:
+        condition: service_started
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    stdin_open: true
+    tty: true
+
+  redis:
+    image: redis:7-alpine
+    container_name: mythos-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+
+  chromadb:
+    image: chromadb/chroma:latest
+    container_name: mythos-chroma
+    ports:
+      - "8001:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    environment:
+      - IS_PERSISTENT=TRUE
+      - ANONYMIZED_TELEMETRY=FALSE
+    restart: unless-stopped
+
+  llama-server:
+    profiles: ["inference"]
+    image: ${LLAMA_SERVER_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda-b11046}
+    container_name: mythos-llama-server
+    volumes:
+      - ./models:/models:ro
+    environment:
+      - LLAMA_ARG_HOST=0.0.0.0
+      - LLAMA_ARG_PORT=8080
+      - LLAMA_ARG_MODEL=/models/${LLAMA_SERVER_FILE:-}
+      - LLAMA_ARG_CTX_SIZE=${LLAMA_SERVER_CONTEXT:-8192}
+      - LLAMA_ARG_PARALLEL=${LLAMA_SERVER_PARALLEL_SLOTS:-2}
+      - LLAMA_ARG_CONT_BATCHING=1
+      - LLAMA_ARG_FLASH_ATTN=auto
+      - LLAMA_ARG_CACHE_TYPE_K=${MYTHOS_KV_CACHE_TYPE_K:-q8_0}
+      - LLAMA_ARG_CACHE_TYPE_V=${MYTHOS_KV_CACHE_TYPE_V:-q8_0}
+      - LLAMA_ARG_N_GPU_LAYERS=${LLAMA_SERVER_GPU_LAYERS:-999}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  qdrant:
+    profiles: ["rag"]
+    image: qdrant/qdrant:v1.16.3
+    container_name: mythos-qdrant
+    volumes:
+      - qdrant_data:/qdrant/storage
+    restart: unless-stopped
+
+  # Dedicated embeddings server with dynamic batching and Prometheus metrics.
+  tei-embeddings:
+    profiles: ["rag"]
+    image: ${TEI_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.8.1}
+    container_name: mythos-tei-embeddings
+    command: ["--model-id", "${EMBEDDINGS_MODEL:-intfloat/multilingual-e5-small}", "--port", "8080"]
+    ports:
+      - "8082:8080"
+    volumes:
+      - tei_embeddings_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # Multilingual reranker served separately so the gateway stays lightweight.
+  tei-reranker:
+    profiles: ["rag"]
+    image: ${TEI_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.8.1}
+    container_name: mythos-tei-reranker
+    command: ["--model-id", "${RAG_RERANK_MODEL:-BAAI/bge-reranker-v2-m3}", "--port", "8080"]
+    ports:
+      - "8083:8080"
+    volumes:
+      - tei_reranker_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  redis_data:
+  chroma_data:
+  qdrant_data:
+  tei_embeddings_data:
+  tei_reranker_data:

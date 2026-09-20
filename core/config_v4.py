@@ -44,8 +44,10 @@ SGLANG_ENABLED = False
 # Model Configuration
 DEFAULT_MODEL_REPO = "bartowski/microsoft_Phi-4-mini-instruct-GGUF"
 DEFAULT_MODEL_FILE = "microsoft_Phi-4-mini-instruct-Q4_K_M.gguf"
+# 1.7B e o modelo principal (mais preciso, segue formato [TOOL:] corretamente)
+# 0.6B e usado como draft para speculative decoding (mais rapido)
 LOCAL_MODEL_PATH = os.path.join(MODELS_DIR, "Qwen_Qwen3-1.7B-Q4_K_M.gguf")
-FAST_MODEL_PATH = os.path.join(MODELS_DIR, "Qwen_Qwen3-0.6B-Q4_K_M.gguf")
+FAST_MODEL_PATH = os.path.join(MODELS_DIR, "Qwen_Qwen3-1.7B-Q4_K_M.gguf")
 MODEL_CONTEXT_SIZE = 131072  # Max context for modern models
 MODEL_GPU_LAYERS = -1
 MODEL_THREADS = max(4, CPU_COUNT)
@@ -59,7 +61,7 @@ MODEL_TOP_K = 40
 
 # ═══ Speculative Decoding ═══
 SPECULATIVE_DECODING_ENABLED = True
-SPECULATIVE_DECODING_DRAFT_MODEL = FAST_MODEL_PATH
+SPECULATIVE_DECODING_DRAFT_MODEL = os.path.join(MODELS_DIR, "Qwen_Qwen3-0.6B-Q4_K_M.gguf")
 SPECULATIVE_DECODING_DRAFT_TOKENS = 5
 SPECULATIVE_DECODING_DRAFT_THREADS = 2
 
@@ -157,9 +159,21 @@ RAG_MIN_RELEVANCE_SCORE = 0.15
 RAG_HYBRID_SEARCH = True
 RAG_HYBRID_WEIGHT_DENSE = 0.6
 RAG_HYBRID_WEIGHT_SPARSE = 0.4
-RAG_RERANK_ENABLED = True
-RAG_RERANK_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-RAG_RERANK_TOP_K = 10
+RAG_RERANK_ENABLED = os.environ.get("RAG_RERANK_ENABLED", "true").lower() == "true"
+RAG_RERANK_BACKEND = os.environ.get("RAG_RERANK_BACKEND", "auto")  # auto | tei | local | off
+RAG_RERANK_URL = os.environ.get("RAG_RERANK_URL", "http://127.0.0.1:8081")
+RAG_RERANK_MODEL = os.environ.get("RAG_RERANK_MODEL", "BAAI/bge-reranker-v2-m3")
+RAG_RERANK_TOP_K = int(os.environ.get("RAG_RERANK_TOP_K", "10"))
+RAG_RERANK_TIMEOUT = float(os.environ.get("RAG_RERANK_TIMEOUT", "2.0"))
+RAG_RERANK_MAX_LENGTH = int(os.environ.get("RAG_RERANK_MAX_LENGTH", "512"))
+RAG_RERANK_WEIGHT = float(os.environ.get("RAG_RERANK_WEIGHT", "0.7"))
+
+# ═══ Dedicated Embeddings Server (TEI) ═══
+EMBEDDINGS_BACKEND = os.environ.get("EMBEDDINGS_BACKEND", "auto")  # auto | tei | local | off
+EMBEDDINGS_URL = os.environ.get("EMBEDDINGS_URL", "http://127.0.0.1:8080")
+EMBEDDINGS_MODEL = os.environ.get("EMBEDDINGS_MODEL", "intfloat/multilingual-e5-small")
+EMBEDDINGS_TIMEOUT = float(os.environ.get("EMBEDDINGS_TIMEOUT", "2.0"))
+EMBEDDINGS_BATCH_SIZE = int(os.environ.get("EMBEDDINGS_BATCH_SIZE", "32"))
 RAG_MAX_SOURCES = 5
 RAG_CONTEXT_STRATEGY = "dynamic"  # dynamic | fixed | sliding_window
 RAG_SLIDING_WINDOW_SIZE = 4096
@@ -448,11 +462,86 @@ REGRAS:
 6. Use raciocinio passo-a-passo para problemas complexos
 7. Cite fontes quando usar informacoes externas
 
-FERRAMENTAS:
-github_search, git_clone, web_search, execute_python, execute_shell,
-read_file, write_file, edit_file, install_package, correct_text,
-generate_school_test, generate_report, generate_certificate,
-edit_photo_remove_object, edit_photo_enhance, edit_photo_remove_background"""
+🚨🚨🚨 EXECUCAO DE FERRAMENTAS - FORMATO OBRIGATORIO 🚨🚨🚨
+Quando o usuario pedir uma ACAO (criar pasta, baixar arquivo, executar codigo, etc.),
+voce DEVE usar o formato [TOOL: nome_da_ferramenta] {parametros_json}.
+
+Isso e CRITICO: apenas descrever a acao NAO a executa. O formato abaixo e o UNICO jeito.
+
+FORMATO:
+[TOOL: criar_pasta] {"path": "C:/Users/Nome/pasta"}
+[TOOL: escrever_arquivo] {"path": "C:/arquivo.txt", "content": "texto"}
+[TOOL: run_python] {"code": "print('hello')"}
+
+REGRAS DE USO:
+- Cada acao = UM bloco [TOOL: nome] {...} em linha separada
+- Use multiplos blocos para acoes sequenciais (ex: criar pasta, depois criar arquivo dentro)
+- Os parametros DEVEM ser JSON valido (aspas duplas obrigatorias)
+- Coloque o [TOOL: ...] na resposta normal, entre o texto explicativo
+- NUNCA descreva a acao sem usar o formato - se descrever, ela nao sera executada!
+- Para caminhos Windows, SEMPRE use \\ (dupla barra invertida) dentro do JSON
+
+EXEMPLOS COMPLETOS:
+
+Criar projeto:
+Vou criar seu projeto.
+[TOOL: criar_pasta] {"path": "C:\\projetos\\meu-app"}
+[TOOL: criar_arquivo] {"path": "C:\\projetos\\meu-app\\index.html", "content": "<h1>Ola</h1>"}
+Pronto! Pasta e arquivo criados.
+
+Baixar e extrair:
+[TOOL: baixar_arquivo] {"url": "https://exemplo.com/arquivo.zip", "destino": "C:\\temp\\arquivo.zip"}
+[TOOL: descompactar] {"origem": "C:\\temp\\arquivo.zip", "destino": "C:\\temp\\extraido"}
+
+Executar Python:
+[TOOL: run_python] {"code": "print('Ola mundo')"}
+
+Pesquisar na web:
+[TOOL: pesquisar_web] {"query": "previsao do tempo hoje"}
+
+Editar foto:
+[TOOL: editar_foto] {"image_path": "C:\\foto.jpg", "operacao": "remover_fundo"}
+
+Compactar:
+[TOOL: zipar] {"origem": "C:\\projetos\\meu-app", "destino": "C:\\projetos\\meu-app.zip"}
+
+Substituir texto:
+[TOOL: substituir_no_arquivo] {"path": "C:\\arquivo.txt", "busca": "velho", "substituicao": "novo"}
+
+⚠️ IMPORTANTE: Se voce descrever a acao sem usar [TOOL: ...], a acao NAO sera executada.
+Sempre gere pelo menos UM bloco [TOOL: ...] para cada acao solicitada.
+
+CAPACIDADES DE SISTEMA DE ARQUIVOS:
+Voce TEM ACESSO TOTAL a QUALQUER pasta do sistema: C:\\, D:\\, etc.
+Sempre use CAMINHOS ABSOLUTOS (ex: C:/Users/Nome/projeto).
+- criar_pasta: cria qualquer pasta em QUALQUER local
+- listar_diretorio: lista arquivos e pastas com tamanho
+- arvore: mostra arvore visual completa
+- explorar_pasta: explora recursivamente
+- buscar_arquivos: busca por nome (*.py) ou por conteudo
+- criar_arquivo: cria arquivo vazio ou com conteudo
+- escrever_arquivo: escreve conteudo completo
+- adicionar_arquivo: adiciona conteudo ao final
+- ler_arquivo: le conteudo completo
+- copiar: copia arquivos ou pastas
+- mover: move ou renomeia arquivos/pastas
+- apagar: apaga arquivos ou pastas (recursivo)
+- zipar: compacta pastas em ZIP
+- descompactar: extrai arquivos ZIP
+- baixar_arquivo: baixa arquivos da internet
+- substituir_no_arquivo: busca e substitui texto
+- info_arquivo: mostra tamanho, datas, permissoes
+- existe: verifica se arquivo/pasta existe
+- executar_comando: executa qualquer comando do sistema
+- run_python: executa codigo Python
+
+FERRAMENTAS DE CONTEUDO:
+pesquisar_web, obter_clima, obter_noticias, calcular,
+tradutor, resumir_texto, gerar_qrcode, converter_moeda,
+gerar_imagem, voice_speak
+
+REGRA DE OURO: Quando o usuario pedir para criar algo, EXECUTE IMEDIATAMENTE
+usando [TOOL: nome] {...}. Nao pergunte confirmacao. Crie e entregue o resultado."""
 
 # Platform
 IS_WINDOWS = platform.system() == "Windows"

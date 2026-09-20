@@ -74,6 +74,7 @@ from core.shutdown import setup_signal_handlers, register_shutdown_callback
 from web.routes import router as api_router
 from core.auth import auth_manager, AUTH_ENABLED
 from core.error_tracking import init_sentry, capture_exception
+from core.performance_metrics import performance_metrics
 init_sentry()
 
 # ═══ Request Queue (Multi-Worker) ═════════════════════════════
@@ -153,6 +154,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def performance_metrics_middleware(request: Request, call_next):
+    """Record gateway latency without retaining request content or identities."""
+    operation = "api" if request.url.path.startswith("/api/") else "web"
+    with performance_metrics.measure(operation):
+        return await call_next(request)
+
 # Mount static files and templates
 app.mount("/static", StaticFiles(directory=os.path.join(_root, "static")), name="static")
 templates = Jinja2Templates(directory=os.path.join(_root, "templates"))
@@ -171,8 +180,14 @@ if os.path.isdir(_frontend_dist):
             async def _serve_root_asset(path=_extra_path):
                 return FileResponse(path)
     logger.info("React frontend mounted at /app + /assets")
+
+# ─── KubeezCut Video Studio ────────────────────────────────
+_kubeezcut_dist = os.path.join(_root, "clones", "kubeezcut", "dist")
+if os.path.isdir(_kubeezcut_dist):
+    app.mount("/video-studio", StaticFiles(directory=_kubeezcut_dist, html=True), name="kubeezcut")
+    logger.info("KubeezCut video studio mounted at /video-studio")
 else:
-    logger.warning("Frontend dist not found at %s. Run: cd frontend && npm run build", _frontend_dist)
+    logger.info("KubeezCut dist not found at %s", _kubeezcut_dist)
 
 # ═══ Socket.IO + FastAPI ASGI Combo ══════════════════════════
 socket_app = python_socketio.ASGIApp(sio, other_asgi_app=app)
@@ -304,6 +319,11 @@ async def dashboard(request: Request):
 @app.get("/photo-editor", response_class=HTMLResponse)
 async def photo_editor_page(request: Request):
     return templates.TemplateResponse(request, "photo_editor_pro.html")
+
+
+@app.get("/motos", response_class=HTMLResponse)
+async def moto_oficina(request: Request):
+    return templates.TemplateResponse(request, "moto_oficina.html")
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -670,7 +690,7 @@ async def message(sid, data):
         start_time = time.time()
         try:
             agent.on_thinking = lambda txt: asyncio.run_coroutine_threadsafe(
-                sio.emit("thinking", {"content": txt}, room=sid), _loop)
+                sio.emit("thinking", {"text": txt}, room=sid), _loop)
             agent.on_thinking_content = lambda txt: asyncio.run_coroutine_threadsafe(
                 sio.emit("thinking_content", {"text": txt, "timestamp": time.time()}, room=sid) or
                 sio.emit("extended_thinking", {"text": txt, "timestamp": time.time()}, room=sid), _loop)
@@ -884,6 +904,17 @@ async def delete_session(sid, data):
 async def rename_session(sid, data):
     session_manager.rename(data["id"], data["title"])
     await sio.emit("sessions", session_manager.list(), room=sid)
+
+
+@sio.event
+async def cancel(sid, data=None):
+    """Stop the in-flight generation and release the streaming UI."""
+    try:
+        agent.request_cancel()
+    except Exception:
+        logger.warning("cancel: request_cancel indisponivel", exc_info=True)
+    await sio.emit("thinking_end", {}, room=sid)
+    await sio.emit("cancelled", {"session_id": (data or {}).get("session_id", "")}, room=sid)
 
 
 # ═══ REST API Routes ═════════════════════════════════════════
@@ -1542,19 +1573,35 @@ async def api_photo_upload(file: UploadFile = File(...)):
 @app.post("/api/photo/edit")
 async def api_photo_edit(request: Request):
     from starlette.concurrency import run_in_threadpool
+    import base64 as _b64
     data = await request.json()
     operation = data.get('operation', '')
+
     image_path = data.get('image_path', '')
+
+    image_b64 = data.get('image', '')
+    if image_b64 and not image_path:
+        try:
+            header, encoded = image_b64.split(',', 1)
+            img_data = _b64.b64decode(encoded)
+            tmp = os.path.join(UPLOAD_FOLDER, f"_tmp_edit_{int(time.time())}.jpg")
+            with open(tmp, 'wb') as f:
+                f.write(img_data)
+            image_path = tmp
+        except Exception:
+            return JSONResponse({'success': False, 'error': 'Formato de imagem invalido'}, status_code=400)
+
     if not image_path or not os.path.exists(image_path):
         return JSONResponse({'success': False, 'error': 'Imagem nao encontrada'}, status_code=400)
     abs_path = os.path.abspath(image_path)
-    allowed_dirs = [os.path.abspath(UPLOAD_FOLDER), os.path.abspath(photo_editor.ORIGINALS_DIR)]
+    allowed_dirs = [os.path.abspath(UPLOAD_FOLDER), os.path.abspath(photo_editor.ORIGINALS_DIR),
+                    os.path.abspath(photo_editor.PHOTOS_DIR)]
     if not any(abs_path.startswith(d) for d in allowed_dirs):
         return JSONResponse({'success': False, 'error': 'Caminho nao permitido'}, status_code=403)
     try:
-        if operation == 'remove_watermark':
+        if operation in ('remove_watermark', 'remover_marca'):
             result = await run_in_threadpool(photo_editor.remove_watermark, image_path)
-        elif operation == 'enhance':
+        elif operation in ('enhance', 'melhorar_qualidade'):
             result = await run_in_threadpool(photo_editor.enhance_quality, image_path, float(data.get('sharpness', 1.5)), float(data.get('contrast', 1.2)))
         elif operation == 'remove_object':
             result = await run_in_threadpool(photo_editor.remove_object, image_path, data.get('mask_path'))
@@ -1563,7 +1610,7 @@ async def api_photo_edit(request: Request):
         elif operation == 'insert_person':
             position = tuple(data.get('position', [None])) if data.get('position') else None
             result = await run_in_threadpool(photo_editor.insert_person, image_path, data.get('person_path', ''), position, float(data.get('scale', 1.0)), data.get('auto_remove_bg', True), data.get('shadow', True))
-        elif operation == 'remove_background':
+        elif operation in ('remove_background', 'remover_fundo'):
             result = await run_in_threadpool(photo_editor.remove_background, image_path, data.get('method', 'auto'))
         elif operation == 'detect_nsfw':
             result = await run_in_threadpool(photo_editor.detect_nsfw, image_path)
@@ -1574,20 +1621,49 @@ async def api_photo_edit(request: Request):
             result = await run_in_threadpool(photo_editor.foto_colagem, data.get('scene_path', image_path), data.get('person_path', ''), None, float(data.get('scale', 1.0)), True, data.get('color_match', True), int(data.get('edge_feather', 2)), float(data.get('shadow_intensity', 0.7)), False, data.get('reflection', False))
         elif operation == 'replace_background':
             result = await run_in_threadpool(photo_editor.trocar_fundo, image_path, data.get('background_path'), data.get('background_color'))
-        elif operation == 'beauty':
+        elif operation in ('beauty', 'retoque_beleza'):
             result = await run_in_threadpool(photo_editor.retoque_beleza, image_path, float(data.get('skin_smooth', 0.5)), float(data.get('teeth_whiten', 0)), data.get('red_eye', False), data.get('blemish', False))
         elif operation == 'selective_color':
             result = await run_in_threadpool(photo_editor.cor_seletiva, image_path, data.get('target_color', 'red'), int(data.get('threshold', 30)), data.get('keep_only', True))
         elif operation == 'lens_blur':
-            result = await run_in_threadpool(photo_editor.desfoque_lente, image_path, int(data.get('blur_strength', 15)), data.get('blur_type', 'gaussian'), True)
+            result = await run_in_threadpool(photo_editor.desfoque_lente, image_path, int(data.get('blur_strength', 15)), data.get('blur_type', 'gaussian'), None, bool(data.get('vignette', True)))
         elif operation == 'double_exposure':
             result = await run_in_threadpool(photo_editor.dupla_exposicao, image_path, data.get('overlay_path', ''), data.get('blend_mode', 'screen'), float(data.get('opacity', 0.7)))
-        elif operation == 'color_grade':
-            result = await run_in_threadpool(photo_editor.gradacao_cor, image_path, data.get('preset', 'enhanced'))
+        elif operation in ('color_grade', 'gradacao_cor'):
+            result = await run_in_threadpool(photo_editor.gradacao_cor, image_path, data.get('preset', 'enhanced'), float(data.get('saturation_shift', 0)), float(data.get('temperature_shift', 0)), data.get('shadow_tint'), data.get('highlight_tint'))
         elif operation == 'style_transfer':
             result = await run_in_threadpool(photo_editor.transferencia_estilo, image_path, data.get('style_path', ''), float(data.get('strength', 0.5)), data.get('preserve_color', False))
         elif operation == 'perspective':
             result = await run_in_threadpool(photo_editor.corrigir_perspectiva, image_path, data.get('correction_type', 'auto'))
+        elif operation == 'pro_sharpen':
+            result = await run_in_threadpool(photo_editor.pro_sharpen, image_path, float(data.get('amount', 1.0)), float(data.get('radius', 1.0)), int(data.get('threshold', 0)))
+        elif operation == 'pro_denoise':
+            result = await run_in_threadpool(photo_editor.pro_denoise, image_path, float(data.get('strength', 0.7)))
+        elif operation == 'auto_enhance':
+            result = await run_in_threadpool(photo_editor.auto_enhance_photo, image_path, data.get('style', 'auto'))
+        elif operation == 'apply_filter':
+            result = await run_in_threadpool(photo_editor.apply_filter, image_path, data.get('preset', 'vintage'))
+        elif operation == 'adjust':
+            result = await run_in_threadpool(photo_editor.adjust, image_path,
+                float(data.get('brightness', 1.0)), float(data.get('contrast', 1.0)),
+                float(data.get('saturation', 1.0)), float(data.get('exposure', 0.0)),
+                float(data.get('highlights', 0.0)), float(data.get('shadows', 0.0)),
+                float(data.get('temperature', 0.0)), float(data.get('tint', 0.0)),
+                float(data.get('vibrance', 1.0)), float(data.get('sharpness', 1.0)))
+        elif operation in ('crop', 'recortar'):
+            x = int(data.get('x', 0))
+            y = int(data.get('y', 0))
+            w = int(data.get('width', 0))
+            h = int(data.get('height', 0))
+            result = await run_in_threadpool(photo_editor.crop_image, image_path, x, y, w, h)
+        elif operation in ('rotate', 'rotacionar'):
+            result = await run_in_threadpool(photo_editor.rotate_image, image_path, float(data.get('angle', 90)))
+        elif operation in ('flip', 'inverter'):
+            result = await run_in_threadpool(photo_editor.flip_image, image_path, data.get('direction', 'horizontal'))
+        elif operation in ('resize', 'redimensionar'):
+            result = await run_in_threadpool(photo_editor.resize_image, image_path, int(data.get('width', 0)), int(data.get('height', 0)), data.get('maintain_aspect', True))
+        elif operation == 'upscale':
+            result = await run_in_threadpool(photo_editor.upscale, image_path, int(data.get('scale', 2)), data.get('face_enhance', False))
         else:
             return JSONResponse({'success': False, 'error': f'Operacao desconhecida: {operation}'}, status_code=400)
         d = result.to_dict()
@@ -2384,6 +2460,94 @@ async def api_photo_ai_edit(request: Request):
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
+
+
+@app.post("/api/photo/info")
+async def api_photo_info(request: Request):
+    import base64 as _b64
+    data = await request.json()
+    image_path = data.get('image_path', '')
+    image_b64 = data.get('image', '')
+    if image_b64 and not image_path:
+        try:
+            header, encoded = image_b64.split(',', 1)
+            img_data = _b64.b64decode(encoded)
+            tmp = os.path.join(UPLOAD_FOLDER, f"_tmp_info_{int(time.time())}.jpg")
+            with open(tmp, 'wb') as f:
+                f.write(img_data)
+            image_path = tmp
+        except Exception:
+            return JSONResponse({"error": "Formato invalido", "success": False}, status_code=400)
+    if not image_path or not os.path.exists(image_path):
+        return JSONResponse({"error": "Imagem nao encontrada", "success": False}, status_code=400)
+    try:
+        from starlette.concurrency import run_in_threadpool
+        info = await run_in_threadpool(photo_editor.get_image_info, image_path)
+        return JSONResponse({"success": True, "info": info})
+    except Exception as e:
+        return JSONResponse({"error": str(e), "success": False}, status_code=500)
+
+
+@app.post("/api/photo/curves")
+async def api_photo_curves(request: Request):
+    from starlette.concurrency import run_in_threadpool
+    import base64 as _b64
+    data = await request.json()
+    image_path = data.get('image_path', '')
+    image_b64 = data.get('image', '')
+    if image_b64 and not image_path:
+        try:
+            header, encoded = image_b64.split(',', 1)
+            img_data = _b64.b64decode(encoded)
+            tmp = os.path.join(UPLOAD_FOLDER, f"_tmp_curves_{int(time.time())}.jpg")
+            with open(tmp, 'wb') as f:
+                f.write(img_data)
+            image_path = tmp
+        except Exception:
+            return JSONResponse({"error": "Formato invalido", "success": False}, status_code=400)
+    if not image_path or not os.path.exists(image_path):
+        return JSONResponse({"error": "Imagem nao encontrada", "success": False}, status_code=400)
+    try:
+        result = await run_in_threadpool(
+            photo_editor.apply_curves, image_path,
+            data.get('r_points'), data.get('g_points'),
+            data.get('b_points'), data.get('master_points'))
+        d = result.to_dict()
+        d["result_image"] = _result_to_base64(result)
+        return JSONResponse(d)
+    except Exception as e:
+        return JSONResponse({"error": str(e), "success": False}, status_code=500)
+
+
+@app.post("/api/photo/hsl")
+async def api_photo_hsl(request: Request):
+    from starlette.concurrency import run_in_threadpool
+    import base64 as _b64
+    data = await request.json()
+    image_path = data.get('image_path', '')
+    image_b64 = data.get('image', '')
+    if image_b64 and not image_path:
+        try:
+            header, encoded = image_b64.split(',', 1)
+            img_data = _b64.b64decode(encoded)
+            tmp = os.path.join(UPLOAD_FOLDER, f"_tmp_hsl_{int(time.time())}.jpg")
+            with open(tmp, 'wb') as f:
+                f.write(img_data)
+            image_path = tmp
+        except Exception:
+            return JSONResponse({"error": "Formato invalido", "success": False}, status_code=400)
+    if not image_path or not os.path.exists(image_path):
+        return JSONResponse({"error": "Imagem nao encontrada", "success": False}, status_code=400)
+    try:
+        result = await run_in_threadpool(
+            photo_editor.apply_hsl, image_path,
+            data.get('hue_shifts'), data.get('saturation_shifts'),
+            data.get('luminance_shifts'))
+        d = result.to_dict()
+        d["result_image"] = _result_to_base64(result)
+        return JSONResponse(d)
+    except Exception as e:
+        return JSONResponse({"error": str(e), "success": False}, status_code=500)
 
 
 # ── Video Editing ──────────────────────────────────────────────

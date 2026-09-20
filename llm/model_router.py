@@ -10,6 +10,7 @@ import re
 import struct
 import logging
 import threading
+from functools import lru_cache
 from typing import Optional
 from dataclasses import dataclass, field
 
@@ -19,16 +20,60 @@ _logger = logging.getLogger(__name__)
 
 
 # ─── Architecture Support Matrix ──────────────────────────────
-# v0.2.90 = current installed (GPU/CUDA)
-# v0.3.32 = future (Qwen3 support, CPU only without CUDA wheel)
-SUPPORTED_ARCHS = {
-    "llama":  {"v0.2.90": True,  "v0.3.32": True,  "gpu": True},
-    "gemma2": {"v0.2.90": True,  "v0.3.32": True,  "gpu": True},
-    "gemma3": {"v0.2.90": True,  "v0.3.32": True,  "gpu": True},
-    "phi3":   {"v0.2.90": True,  "v0.3.32": True,  "gpu": True},
-    "qwen2":  {"v0.2.90": True,  "v0.3.32": True,  "gpu": True},
-    "qwen3":  {"v0.2.90": False, "v0.3.32": True,  "gpu": False},
+# Minimum llama-cpp-python version able to load each architecture. The
+# installed wheel is detected at runtime, so the old hard-coded
+# "v0.2.90 / v0.3.32" matrix is no longer needed.
+_ARCH_MIN_VERSION: dict[str, tuple[int, ...]] = {
+    "llama":  (0, 0),
+    "gemma2": (0, 0),
+    "gemma3": (0, 0),
+    "phi3":   (0, 0),
+    "qwen2":  (0, 0),
+    "qwen3":  (0, 3),
 }
+
+# Conservative fallback when the installed version cannot be detected.
+_ASSUMED_LLAMA_CPP_VERSION = (0, 3, 32)
+
+
+def _parse_version(text: str) -> Optional[tuple[int, ...]]:
+    """Parse the leading 'major.minor[.patch]' of a version string."""
+    match = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", text or "")
+    if not match:
+        return None
+    return tuple(int(part) for part in match.groups(default="0"))
+
+
+@lru_cache(maxsize=1)
+def installed_llama_cpp_version() -> Optional[tuple[int, ...]]:
+    """Return (major, minor, patch) of the installed llama-cpp-python, if any."""
+    try:
+        from importlib.metadata import version as _package_version
+        parsed = _parse_version(_package_version("llama_cpp_python"))
+        if parsed:
+            return parsed
+    except Exception:
+        pass
+    try:
+        import llama_cpp
+        return _parse_version(str(getattr(llama_cpp, "__version__", "")))
+    except Exception:
+        return None
+
+
+def architecture_capabilities(arch: str) -> dict:
+    """Return support flags for an architecture on the installed wheel."""
+    minimum = _ARCH_MIN_VERSION.get(arch)
+    if minimum is None:
+        return {"supported": False, "gpu": False}
+    current = installed_llama_cpp_version() or _ASSUMED_LLAMA_CPP_VERSION
+    supported = current >= minimum
+    return {"supported": supported, "gpu": supported}
+
+
+def supported_arch_matrix() -> dict[str, dict]:
+    """Expose the resolved matrix for diagnostics/status endpoints."""
+    return {arch: architecture_capabilities(arch) for arch in _ARCH_MIN_VERSION}
 
 
 # ─── GGUF Architecture Detector ───────────────────────────────
@@ -194,8 +239,8 @@ class ModelRouter:
                 _logger.warning("Could not detect arch: %s", fn)
                 continue
 
-            arch_info = SUPPORTED_ARCHS.get(arch, {"v0.2.90": False, "gpu": False})
-            gpu_compat = arch_info.get("v0.2.90", False) and config.GPU_ENABLED
+            caps = architecture_capabilities(arch)
+            gpu_compat = caps["supported"] and config.GPU_ENABLED
             params_b = _estimate_params(fn, size_mb)
             speed = _speed_tier(params_b, gpu_compat)
             capability = _pick_capability(arch, params_b)
@@ -349,8 +394,12 @@ class ModelRouter:
 
     def load_model(self, profile: ModelProfile) -> bool:
         """Load a specific model via llama-cpp-python."""
-        if not profile.gpu_compatible and profile.arch == "qwen3":
-            _logger.warning("%s: arquitetura qwen3 NAO suportada pela versao atual (v0.2.90 CUDA). Necessario compilar v0.3.32+ com CUDA.", profile.filename)
+        if not architecture_capabilities(profile.arch)["supported"]:
+            _logger.warning(
+                "%s: arquitetura %s nao suportada pelo llama-cpp-python instalado (%s).",
+                profile.filename, profile.arch,
+                installed_llama_cpp_version() or "desconhecida",
+            )
             return False
 
         try:
@@ -425,8 +474,8 @@ class ModelRouter:
         temperature = temperature or config.MODEL_TEMPERATURE
 
         try:
-            from llm.engine import AIAgent
-            safe = AIAgent._ensure_alternating_roles(messages)
+            from llm.engine import LLMEngine
+            safe = LLMEngine._ensure_alternating_roles(messages)
             response = self._llama_instance.create_chat_completion(
                 messages=safe,
                 max_tokens=max_tokens,
@@ -455,8 +504,8 @@ class ModelRouter:
         temperature = temperature or config.MODEL_TEMPERATURE
 
         try:
-            from llm.engine import AIAgent
-            safe = AIAgent._ensure_alternating_roles(messages)
+            from llm.engine import LLMEngine
+            safe = LLMEngine._ensure_alternating_roles(messages)
             stream = self._llama_instance.create_chat_completion(
                 messages=safe,
                 max_tokens=max_tokens,

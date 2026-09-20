@@ -17,6 +17,7 @@ except ImportError:
 
 import httpx
 from core import config
+from core.backend_metrics import backend_metrics
 
 
 @dataclass
@@ -302,6 +303,14 @@ class LLMConfig:
 
 
 BACKENDS = {
+    "llama_server": {
+        "models": [os.environ.get("LLAMA_SERVER_MODEL", "mythos-local")],
+        "default_model": os.environ.get("LLAMA_SERVER_MODEL", "mythos-local"),
+        "env_key": "",
+        "api_url": os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080/v1"),
+        "cost_per_token": 0.0,
+        "context_size": int(os.environ.get("LLAMA_SERVER_CONTEXT", "32768")),
+    },
     "vllm": {
         "models": ["default"],
         "default_model": "default",
@@ -371,6 +380,10 @@ class LLMRouter:
         self._lock = threading.Lock()
         self.cost_tracker = cost_tracker
         self.speculative_decoders: Dict[str, Any] = {}
+        self._rate_limit_cooldown: Dict[str, float] = {}  # backend -> cooldown_until timestamp
+        self._rate_limit_counts: Dict[str, int] = {}  # backend -> consecutive 429 count
+        self._backend_latency_ms: Dict[str, float] = {}
+        self._backend_failures: Dict[str, int] = {}
         self._load_config()
         
         if SPECULATIVE_AVAILABLE:
@@ -383,8 +396,8 @@ class LLMRouter:
             if name == "local":
                 continue
 
-            # SGLang and vLLM - auto-detect if server is reachable
-            if name in ("sglang", "vllm"):
+            # Local OpenAI-compatible runtimes are auto-detected.
+            if name in ("llama_server", "sglang", "vllm"):
                 if self._check_local_server(info["api_url"]):
                     self.available_backends[name] = True
                     self.backends[name] = LLMConfig(
@@ -443,6 +456,7 @@ class LLMRouter:
 
     def _get_priority(self, backend: str) -> int:
         priorities = {
+            "llama_server": 16,
             "sglang": 15,  # SGLang (RadixAttention) - best for single-request latency
             "vllm": 14,    # vLLM (PagedAttention) - best for throughput + batch
             "groq": 10,
@@ -454,6 +468,27 @@ class LLMRouter:
         }
         return priorities.get(backend, 5)
 
+    def _is_in_cooldown(self, backend: str) -> bool:
+        """Check if a backend is in rate-limit cooldown."""
+        if backend not in self._rate_limit_cooldown:
+            return False
+        return time.time() < self._rate_limit_cooldown[backend]
+
+    def _set_cooldown(self, backend: str):
+        """Set cooldown for a backend after 429. Exponential: 10s, 20s, 40s, max 120s."""
+        count = self._rate_limit_counts.get(backend, 0) + 1
+        self._rate_limit_counts[backend] = count
+        cooldown = min(10 * (2 ** (count - 1)), 120)
+        self._rate_limit_cooldown[backend] = time.time() + cooldown
+        logger.warning("Backend %s em cooldown por %ds (429 #%d)", backend, cooldown, count)
+
+    def _clear_cooldown(self, backend: str):
+        """Clear cooldown after successful request."""
+        if backend in self._rate_limit_counts:
+            del self._rate_limit_counts[backend]
+        if backend in self._rate_limit_cooldown:
+            del self._rate_limit_cooldown[backend]
+
     def get_best_backend(self, task_type: str = "general", max_cost: float = None,
                          agent_role: str = None) -> str:
         """Get best backend, optionally considering agent role specialization."""
@@ -464,8 +499,17 @@ class LLMRouter:
                     continue
                 if max_cost and cfg.cost_per_token > max_cost:
                     continue
+                if self._is_in_cooldown(name):
+                    logger.debug("Backend %s em cooldown, pulando", name)
+                    continue
 
                 score = cfg.priority
+                latency_ms = self._backend_latency_ms.get(name)
+                if latency_ms is not None:
+                    # Preserve configured capability priority while preferring
+                    # a healthy backend with consistently lower observed delay.
+                    score -= min(5.0, latency_ms / 1_000)
+                score -= min(4, self._backend_failures.get(name, 0))
                 if task_type == "coding" and name in ("deepseek", "openai"):
                     score += 3
                 if task_type == "reasoning" and name in ("anthropic", "openai"):
@@ -482,6 +526,9 @@ class LLMRouter:
                     score += 3
                 if task_type == "planning" and name in ("anthropic", "openai"):
                     score += 2
+
+                # Observed runtime quality: TTFT, tok/s, in-flight load, queue, VRAM
+                score += backend_metrics.score_adjustment(name, task_type)
 
                 # Agent role bonuses
                 if agent_role:
@@ -509,6 +556,19 @@ class LLMRouter:
 
             candidates.sort(key=lambda x: x[0], reverse=True)
             return candidates[0][1]
+
+    def _record_backend_result(self, backend: str, latency_ms: float, success: bool) -> None:
+        """Update bounded EWMA health signals used by backend selection."""
+        if success and latency_ms > 0:
+            previous = self._backend_latency_ms.get(backend, latency_ms)
+            self._backend_latency_ms[backend] = round((previous * 0.8) + (latency_ms * 0.2), 2)
+        if success:
+            self._backend_failures[backend] = 0
+        else:
+            self._backend_failures[backend] = min(10, self._backend_failures.get(backend, 0) + 1)
+        backend_metrics.record_result(backend, success)
+        if latency_ms > 0:
+            backend_metrics.record_latency(backend, latency_ms)
 
     def chat(self, messages: list, backend: str = None, task_type: str = "general",
              max_tokens: int = None, temperature: float = None, agent_role: str = None) -> str:
@@ -541,6 +601,11 @@ class LLMRouter:
         max_tokens = max_tokens or cfg.max_tokens
         temperature = temperature or cfg.temperature
 
+        started = time.perf_counter()
+        first_token_at: Optional[float] = None
+        token_count = 0
+        backend_metrics.begin_call(backend)
+
         try:
             client = _get_http_client(cfg.api_url)
             data = {
@@ -570,12 +635,17 @@ class LLMRouter:
                         delta = chunk.get("choices", [{}])[0].get("delta", {})
                         content = delta.get("content", "")
                         if content:
+                            if first_token_at is None:
+                                first_token_at = time.perf_counter()
+                                backend_metrics.record_ttft(backend, (first_token_at - started) * 1_000)
+                            token_count += 1
                             yield content
                     except (json.JSONDecodeError, IndexError, KeyError):
                         logger.debug("llm_router: streaming chunk parse failed, skipping")
                         continue
 
         except Exception as e:
+            backend_metrics.record_result(backend, success=False)
             # Fallback: non-streaming call
             try:
                 result = self._call_api_with_tools(cfg, messages, None, max_tokens, temperature)
@@ -584,6 +654,15 @@ class LLMRouter:
                     yield content
             except Exception:
                 yield f"❌ Erro no streaming: {str(e)}"
+        else:
+            if first_token_at is not None:
+                backend_metrics.record_result(backend, success=True)
+        finally:
+            backend_metrics.end_call(backend)
+            if first_token_at is not None and token_count:
+                backend_metrics.record_throughput(
+                    backend, token_count, (time.perf_counter() - started) * 1_000
+                )
 
     def chat_stream_with_tools(self, messages: list, tools: list = None,
                                backend: str = None, task_type: str = "general",
@@ -652,6 +731,7 @@ class LLMRouter:
                 start_time = time.time()
                 result = self._call_api_with_tools(cfg, messages, tools, max_tokens, temperature)
                 execution_time = time.time() - start_time
+                self._record_backend_result(backend, execution_time * 1_000, success=True)
                 
                 if "content" in result and result["content"]:
                     prompt_tokens = sum(len(m.get("content", "")) // 4 for m in messages)
@@ -669,9 +749,10 @@ class LLMRouter:
                 
                 return result
             except Exception as e:
+                self._record_backend_result(backend, 0.0, success=False)
                 logger.warning("Backend %s failed: %s", backend, str(e)[:100])
                 for fallback_name in ["groq", "google", "deepseek", "openai", "anthropic"]:
-                    if fallback_name != backend and fallback_name in self.backends:
+                    if fallback_name != backend and fallback_name in self.backends and not self._is_in_cooldown(fallback_name):
                         try:
                             fb_cfg = self.backends[fallback_name]
                             return self._call_api_with_tools(fb_cfg, messages, tools, max_tokens, temperature)
@@ -778,20 +859,31 @@ class LLMRouter:
             return "Nenhuma mensagem válida para processar."
         
         client = _get_http_client(cfg.api_url)
-        try:
-            resp = client.post(
-                f"/models/{cfg.model}:generateContent?key={cfg.api_key}",
-                json={"contents": contents, "generationConfig": {
-                    "maxOutputTokens": max_tokens, "temperature": temperature}},
-            )
-            if resp.status_code == 400:
-                logger.warning("Google 400: %s", resp.text[:200])
-                return "Erro de formato na API Google. Tente Groq."
-            resp.raise_for_status()
-            return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-        except Exception as e:
-            logger.warning("Google API error: %s", e)
-            return f"Erro na API Google: {str(e)[:100]}"
+        for attempt in range(3):
+            try:
+                resp = client.post(
+                    f"/models/{cfg.model}:generateContent?key={cfg.api_key}",
+                    json={"contents": contents, "generationConfig": {
+                        "maxOutputTokens": max_tokens, "temperature": temperature}},
+                )
+                if resp.status_code == 429:
+                    self._set_cooldown("google")
+                    if attempt < 2:
+                        time.sleep(min(2 ** attempt * 3, 15))
+                        continue
+                    return "API Google com limite de taxa. Use Groq ou modelo local."
+                if resp.status_code == 400:
+                    logger.warning("Google 400: %s", resp.text[:200])
+                    return "Erro de formato na API Google. Tente Groq."
+                resp.raise_for_status()
+                self._clear_cooldown("google")
+                return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+            except Exception as e:
+                logger.warning("Google API error: %s", e)
+                if attempt < 2:
+                    time.sleep(2)
+                    continue
+                return f"Erro na API Google: {str(e)[:100]}"
 
     def _call_deepseek(self, cfg: LLMConfig, messages: list, max_tokens: int,
                        temperature: float) -> str:
@@ -824,7 +916,12 @@ class LLMRouter:
         models_with_tools_support = ["groq", "openai", "deepseek"]
         backend_name = cfg.backend if hasattr(cfg, 'backend') else ""
         if tools and backend_name in models_with_tools_support:
-            data["tools"] = tools
+            data["tools"] = [
+                {"type": "function", "function": t}
+                if t.get("name") and "type" not in t
+                else t
+                for t in tools
+            ]
             data["tool_choice"] = "auto"
 
         max_retries = 3
@@ -836,11 +933,12 @@ class LLMRouter:
                     json=data,
                 )
                 if resp.status_code == 429:
-                    wait = min(2 ** attempt * 2, 10)
+                    self._set_cooldown(cfg.backend)
+                    wait = min(2 ** attempt * 3, 15)
                     if attempt < max_retries - 1:
                         time.sleep(wait)
                         continue
-                    return {"content": "⚠️ Limite de taxa da API excedido. Aguarde alguns segundos e tente novamente."}
+                    return {"content": "⚠️ Limite de taxa da API excedido. Usando modelo local. Aguarde alguns segundos e tente novamente."}
                 if resp.status_code == 400:
                     logger.warning("400 Bad Request from %s: %s", cfg.backend, resp.text[:200])
                     if tools and attempt == 0:
@@ -849,6 +947,7 @@ class LLMRouter:
                         continue
                     return {"content": f"Erro 400: Formato invalido para {cfg.backend}"}
                 resp.raise_for_status()
+                self._clear_cooldown(cfg.backend)
                 msg = resp.json()["choices"][0]["message"]
                 result = {}
                 if msg.get("content"):
@@ -880,12 +979,22 @@ class LLMRouter:
 
     def _chat_local(self, messages: list, max_tokens: int = None,
                     temperature: float = None) -> str:
+        # Use engine's loaded model if available
+        if hasattr(self, '_engine_llm') and self._engine_llm and self._engine_llm.loaded:
+            try:
+                return self._engine_llm.chat(messages, max_tokens, temperature)
+            except Exception:
+                logger.warning("Engine LLM chat failed", exc_info=True)
         if self.local_llm and self.local_llm.loaded:
             try:
                 return self.local_llm.chat(messages, max_tokens, temperature)
             except Exception:
                 logger.warning("except Exception suppressed", exc_info=True)
         return "Nenhum modelo local carregado. Use --model ou configure uma API key."
+
+    def set_engine_llm(self, llm_engine):
+        """Link to the main engine's LLM for local inference."""
+        self._engine_llm = llm_engine
 
     def load_local_model(self, model_path: str) -> bool:
         try:

@@ -55,11 +55,14 @@ class TestBackendsConfig(unittest.TestCase):
             for field in required:
                 self.assertIn(field, info, f"{name} missing {field}")
 
-    def test_all_backends_have_env_key(self):
+    def test_backends_define_env_key_field(self):
         from llm.llm_router import BACKENDS
+        # The in-process runtime and llama-server are keyless and auto-detected.
+        keyless = {"local", "llama_server"}
         for name, info in BACKENDS.items():
-            if name == "local":
-                self.assertEqual(info["env_key"], "")
+            self.assertIn("env_key", info, f"{name} missing env_key")
+            if name in keyless:
+                self.assertEqual(info["env_key"], "", f"{name} must be keyless")
             else:
                 self.assertTrue(info["env_key"], f"{name} has empty env_key")
 
@@ -124,11 +127,13 @@ class TestLLMRouterInit(unittest.TestCase):
         # Most cloud backends should be unavailable without keys
         self.assertFalse(router.available_backends.get("openai", False))
 
-    def test_sglang_and_vllm_always_available(self):
+    def test_sglang_and_vllm_are_auto_detected(self):
         from llm.llm_router import LLMRouter
         router = LLMRouter()
-        self.assertTrue(router.available_backends.get("sglang", True))
-        self.assertTrue(router.available_backends.get("vllm", True))
+        # Local runtimes are probed at startup, so they must always be tracked
+        # (their availability depends on a server actually listening).
+        self.assertIn("sglang", router.available_backends)
+        self.assertIn("vllm", router.available_backends)
 
 
 # ═══════════════════════════════════════════════════════════════

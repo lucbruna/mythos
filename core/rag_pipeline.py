@@ -25,6 +25,8 @@ from dataclasses import dataclass, field, asdict
 from collections import defaultdict
 
 from core import config
+from core.embeddings_client import embeddings_client
+from core.reranker import reranker
 
 
 @dataclass
@@ -101,6 +103,9 @@ class RAGPipeline:
         self._learning = None
         self._db = None
         self._cache = None
+        self._knowledge_base = None
+        self._solution_finder = None
+        self._qdrant_store = None
 
     def _get_memory_store(self):
         if self._memory_store is None:
@@ -137,6 +142,33 @@ class RAGPipeline:
             except ImportError:
                 logger.debug("except ImportError (optional dep missing)")
         return self._cache
+
+    def _get_knowledge_base(self):
+        if self._knowledge_base is None:
+            try:
+                from core.knowledge_loader import knowledge_base
+                self._knowledge_base = knowledge_base
+            except ImportError:
+                logger.debug("knowledge_loader not available")
+        return self._knowledge_base
+
+    def _get_solution_finder(self):
+        if self._solution_finder is None:
+            try:
+                from core.solution_finder import solution_finder
+                self._solution_finder = solution_finder
+            except ImportError:
+                logger.debug("solution_finder not available")
+        return self._solution_finder
+
+    def _get_qdrant_store(self):
+        """Load Qdrant only when the optional remote backend is enabled."""
+        if not getattr(config, "QDRANT_ENABLED", False):
+            return None
+        if self._qdrant_store is None:
+            from core.qdrant_store import qdrant_store
+            self._qdrant_store = qdrant_store
+        return self._qdrant_store
 
     def _load_cache(self):
         if os.path.exists(self.query_cache_file):
@@ -183,7 +215,10 @@ class RAGPipeline:
         return self._encoder if self._encoder is not False else None
 
     def _embed_query(self, query: str) -> list:
-        """Get embedding vector for query."""
+        """Get the query embedding, preferring the remote embeddings server."""
+        remote = embeddings_client.embed_query(query)
+        if remote:
+            return remote
         encoder = self._get_encoder()
         if encoder is None:
             return []
@@ -252,6 +287,24 @@ class RAGPipeline:
         except Exception:
             return []
 
+    def _retrieve_from_qdrant(self, query: str, limit: int = 5) -> List[RAGResult]:
+        """Retrieve persistent vector matches from the optional Qdrant service."""
+        store = self._get_qdrant_store()
+        if store is None:
+            return []
+        points = store.search(self._embed_query(query), limit=limit)
+        return [
+            RAGResult(
+                content=point.get("payload", {}).get("content", ""),
+                source="qdrant",
+                score=point.get("score", 0.0),
+                metadata=point.get("payload", {}),
+                chunk_id=str(point.get("id", "")),
+            )
+            for point in points
+            if point.get("payload", {}).get("content")
+        ]
+
     def _retrieve_from_knowledge(self, query: str, limit: int = 5) -> List[RAGResult]:
         """Recupera da base de conhecimento."""
         learning = self._get_learning()
@@ -319,6 +372,75 @@ class RAGPipeline:
         except Exception:
             logger.warning("except Exception suppressed", exc_info=True)
         return []
+
+    def _retrieve_from_static_kb(self, query: str, limit: int = 5) -> List[RAGResult]:
+        """Recupera dos modulos de conhecimento estatico (code_patterns, qa, commands, etc)."""
+        kb = self._get_knowledge_base()
+        if not kb:
+            return []
+
+        try:
+            kb_results = kb.search(query)
+            results = []
+            for item in kb_results[:limit]:
+                if isinstance(item, dict):
+                    content = item.get("content", item.get("description", ""))
+                    title = item.get("title", item.get("name", ""))
+                    category = item.get("category", "")
+                elif isinstance(item, str):
+                    content = item
+                    title = ""
+                    category = ""
+                else:
+                    continue
+                if content:
+                    results.append(RAGResult(
+                        content=f"{title}\n{content}" if title else content,
+                        source="static_knowledge",
+                        score=0.6,
+                        metadata={"category": category, "title": title},
+                    ))
+            return results
+        except Exception:
+            return []
+
+    def _retrieve_from_solutions(self, query: str, limit: int = 5) -> List[RAGResult]:
+        """Recupera solucoes, caminhos, atalhos e implementacoes."""
+        finder = self._get_solution_finder()
+        if not finder:
+            return []
+
+        try:
+            solutions = finder.find(query, max_results=limit)
+            results = []
+            for sol in solutions:
+                content_parts = []
+                if sol.title:
+                    content_parts.append(f"## {sol.title}")
+                if sol.steps:
+                    content_parts.append("**Passos:**")
+                    for i, step in enumerate(sol.steps, 1):
+                        content_parts.append(f"  {i}. {step}")
+                if sol.code_example:
+                    content_parts.append(f"```python\n{sol.code_example[:1500]}\n```")
+                if sol.shortcut:
+                    content_parts.append(f"**Atalho:** `{sol.shortcut}`")
+                if sol.content:
+                    content_parts.append(sol.content[:1000])
+
+                results.append(RAGResult(
+                    content="\n".join(content_parts),
+                    source="solution_finder",
+                    score=sol.confidence,
+                    metadata={
+                        "category": sol.category,
+                        "tags": sol.tags,
+                        "source_detail": sol.source,
+                    },
+                ))
+            return results
+        except Exception:
+            return []
 
     # ─── Query Processing ───────────────────────────────────
 
@@ -389,7 +511,31 @@ class RAGPipeline:
 
         # Sort by combined score
         results.sort(key=lambda r: r.score, reverse=True)
-        return results
+
+        # Multilingual cross-encoder re-scoring, applied only to the top-k window
+        return self._apply_reranker(query, results)
+
+    def _apply_reranker(self, query: str, results: List[RAGResult]) -> List[RAGResult]:
+        """Re-score the top-k candidates with the multilingual reranker, if available."""
+        window = min(reranker.top_k, len(results))
+        if window <= 1:
+            return results
+
+        candidates = results[:window]
+        scores = reranker.rerank(query, [r.content for r in candidates])
+        if scores is None:
+            return results
+
+        low, high = min(scores), max(scores)
+        if high <= low:
+            return results
+
+        weight = float(getattr(config, "RAG_RERANK_WEIGHT", 0.7))
+        for candidate, score in zip(candidates, scores):
+            normalized = (score - low) / (high - low)
+            candidate.score = normalized * weight + candidate.score * (1 - weight)
+        candidates.sort(key=lambda r: r.score, reverse=True)
+        return candidates + results[window:]
 
     # ─── Context Building ──────────────────────────────────
 
@@ -474,6 +620,9 @@ class RAGPipeline:
             mem_results = self._retrieve_from_memory(query, self.max_results_per_source)
             all_results.extend(mem_results)
 
+        if sources is None or "qdrant" in sources:
+            all_results.extend(self._retrieve_from_qdrant(query, self.max_results_per_source))
+
         # 2. Knowledge base
         if sources is None or "knowledge" in sources:
             kb_results = self._retrieve_from_knowledge(query, self.max_results_per_source)
@@ -489,6 +638,16 @@ class RAGPipeline:
             cache_result = self._retrieve_from_cache(query)
             if cache_result:
                 all_results.extend(cache_result)
+
+        # 5. Static knowledge (code patterns, Q&A, commands, architecture)
+        if sources is None or "static_knowledge" in sources:
+            static_results = self._retrieve_from_static_kb(query, self.max_results_per_source)
+            all_results.extend(static_results)
+
+        # 6. Solution finder (paths, shortcuts, implementations)
+        if sources is None or "solutions" in sources:
+            sol_results = self._retrieve_from_solutions(query, self.max_results_per_source)
+            all_results.extend(sol_results)
 
         response.retrieval_time_ms = (time.time() - start_time) * 1000
 
@@ -532,6 +691,10 @@ class RAGPipeline:
                 importance=metadata.get("importance", 0.5) if metadata else 0.5,
                 metadata=metadata or {},
             )
+        store = self._get_qdrant_store()
+        if store:
+            vector = self._embed_query(content)
+            store.upsert(content, vector, {"source": source, **(metadata or {})})
 
     def get_stats(self) -> dict:
         """Retorna estatísticas do pipeline."""
@@ -546,7 +709,7 @@ class RAGPipeline:
             "memory_available": memory is not None,
             "knowledge_available": knowledge is not None,
             "database_available": database is not None,
-            "sources": ["memory_vector", "knowledge", "database", "cache"],
+            "sources": ["memory_vector", "qdrant", "knowledge", "database", "cache"],
         }
 
 

@@ -39,6 +39,8 @@ from core.tool_discovery import tool_discovery
 from core.adaptive_reasoning import adaptive_reasoning
 from core.project_rules import project_rules
 from core.adversarial_agent import adversarial_agent
+from core.personal_profile import profile
+from core.evaluations import EvalCase, eval_framework
 from core.collaborative_pipeline import collaborative_pipeline
 from llm.llm_router import router as llm_router
 from llm.model_router import router as model_router
@@ -187,6 +189,13 @@ class LLMEngine:
             self.model_path = model_path
             self.loaded = True
             _logger.info("Modelo carregado: %s (GPU: %s layers)", os.path.basename(model_path), gpu_layers)
+            
+            # Atualiza prompt LIGHT/FULL baseado no modelo carregado
+            try:
+                config.update_light_prompt_for_model(model_path)
+            except Exception:
+                pass
+            
             return True
 
         except ImportError:
@@ -600,9 +609,10 @@ class ConversationManager:
         # Escolhe prompt base conforme tamanho do modelo
         if config.USE_LIGHT_PROMPT:
             self._base_system_prompt = config.SYSTEM_PROMPT_LIGHT
-            _logger.info("Usando SYSTEM_PROMPT_LIGHT (modelo pequeno detectado)")
+            _logger.info("System prompt: LIGHT (%d chars, modelo pequeno < %.1fB params)", len(config.SYSTEM_PROMPT_LIGHT), config.SMALL_MODEL_THRESHOLD)
         else:
             self._base_system_prompt = config.SYSTEM_PROMPT
+            _logger.info("System prompt: FULL (%d chars)", len(config.SYSTEM_PROMPT))
         self._tokenizer = None
         self.use_episodic = use_episodic_memory
         self._episodic_memory = None
@@ -702,26 +712,28 @@ class ConversationManager:
         is_online = online.update_status()
         parts.append(f"\n## Modo Atual: {'🟢 ONLINE' if is_online else '🔴 OFFLINE (usando cache local)'}")
 
-        # Personalidade do assistente com templates dinâmicos
-        try:
-            from core.personality import personality as ai_personality
-            from core.prompt_templates import build_prompt_suffix
-            personality_dict = ai_personality.to_dict()
-            task_type = getattr(self, '_current_task_type', 'general')
-            prompt_suffix = build_prompt_suffix(personality_dict, task_type)
-            parts.append(f"\n## Personalidade:\n{ai_personality.get_system_prompt_suffix()}")
-            parts.append(f"\n## Tom e Estilo:\n{prompt_suffix}")
-        except Exception:
-            _logger.warning("personality/prompt_templates injection failed, skipping", exc_info=True)
+        # Para modelos pequenos, pula injections opcionais para reduzir ruido
+        if not config.USE_LIGHT_PROMPT:
+            # Personalidade do assistente com templates dinâmicos
+            try:
+                from core.personality import personality as ai_personality
+                from core.prompt_templates import build_prompt_suffix
+                personality_dict = ai_personality.to_dict()
+                task_type = getattr(self, '_current_task_type', 'general')
+                prompt_suffix = build_prompt_suffix(personality_dict, task_type)
+                parts.append(f"\n## Personalidade:\n{ai_personality.get_system_prompt_suffix()}")
+                parts.append(f"\n## Tom e Estilo:\n{prompt_suffix}")
+            except Exception:
+                _logger.warning("personality/prompt_templates injection failed, skipping", exc_info=True)
 
-        # Reflexão de interações anteriores (lições aprendidas)
-        try:
-            from core.reflection_loop import reflection_loop as ref_loop
-            ref_ctx = ref_loop.get_reflection_context()
-            if ref_ctx:
-                parts.append(f"\n{ref_ctx}")
-        except Exception:
-            _logger.warning("reflection_loop.get_reflection_context() failed, skipping", exc_info=True)
+            # Reflexão de interações anteriores (lições aprendidas)
+            try:
+                from core.reflection_loop import reflection_loop as ref_loop
+                ref_ctx = ref_loop.get_reflection_context()
+                if ref_ctx:
+                    parts.append(f"\n{ref_ctx}")
+            except Exception:
+                _logger.warning("reflection_loop.get_reflection_context() failed, skipping", exc_info=True)
 
         # Adaptive Context: histórico comprimido de segmentos antigos
         if config.ADAPTIVE_CONTEXT_ENABLED:
@@ -733,29 +745,33 @@ class ConversationManager:
             except Exception:
                 _logger.warning("adaptive_context.get_relevant_history() failed, skipping", exc_info=True)
 
-        # ═══ NOVO: Contexto Stateful (projetos, preferências, decisões) ═══
-        try:
-            stateful_ctx = self._get_stateful_session().get_canonical_context_block()
-            if stateful_ctx:
-                parts.append(stateful_ctx)
-        except Exception:
-            _logger.warning("stateful_session.get_canonical_context_block() failed, skipping", exc_info=True)
+        # Para modelos pequenos, pula contextos opcionais para reduzir ruido
+        if not config.USE_LIGHT_PROMPT:
+            # ═══ NOVO: Contexto Stateful (projetos, preferências, decisões) ═══
+            try:
+                stateful_ctx = self._get_stateful_session().get_canonical_context_block()
+                if stateful_ctx:
+                    parts.append(stateful_ctx)
+            except Exception:
+                _logger.warning("stateful_session.get_canonical_context_block() failed, skipping", exc_info=True)
 
-        # ═══ NOVO: Insights do Kairos (sonho noturno) ═══
-        try:
-            kairos_ctx = self._get_kairos().get_insights_context()
-            if kairos_ctx:
-                parts.append(kairos_ctx)
-        except Exception:
-            _logger.warning("kairos.get_insights_context() failed, skipping", exc_info=True)
+            # ═══ NOVO: Insights do Kairos (sonho noturno) ═══
+            try:
+                kairos_ctx = self._get_kairos().get_insights_context()
+                if kairos_ctx:
+                    parts.append(kairos_ctx)
+            except Exception:
+                _logger.warning("kairos.get_insights_context() failed, skipping", exc_info=True)
 
         # ═══ NOVO: Adaptação proativa aos padrões do usuário ═══
-        try:
-            proactive_ctx = self._get_proactive_engine().get_user_context_adaptation()
-            if proactive_ctx:
-                parts.append(proactive_ctx)
-        except Exception:
-            _logger.warning("proactive_engine.get_user_context_adaptation() failed, skipping", exc_info=True)
+        # Para modelos pequenos (< 3B), pula adaptacao proativa para reduzir ruido
+        if not config.USE_LIGHT_PROMPT:
+            try:
+                proactive_ctx = self._get_proactive_engine().get_user_context_adaptation()
+                if proactive_ctx:
+                    parts.append(proactive_ctx)
+            except Exception:
+                _logger.warning("proactive_engine.get_user_context_adaptation() failed, skipping", exc_info=True)
 
         result = "\n\n".join(parts)
         self._cached_system_prompt = result
@@ -812,6 +828,8 @@ class ConversationManager:
 
     def get_chat_messages(self) -> list:
         system_prompt = self.system_prompt
+        _prompt_type = "LIGHT" if config.USE_LIGHT_PROMPT else "FULL"
+        _logger.info("Request (get_chat_messages) - System prompt: %s (%d chars, source: ConversationManager)", _prompt_type, len(system_prompt))
         msgs = [{"role": "system", "content": system_prompt}]
 
         if config.PROMPT_CACHE_ENABLED:
@@ -1068,6 +1086,8 @@ class AIAgent:
         self._human_checkpoint_event = threading.Event()
         self._conversation_count = 0
         self._sleep_threshold = getattr(config, 'MEMORY_SLEEP_INTERVAL', 20)
+        self._escalating = False
+        self._cancel_requested = False
 
         # ─── Multi-Agent System ───────────────────────────────
         self.multi_agent_mode = True
@@ -1085,10 +1105,14 @@ class AIAgent:
         self.dynamic_router = None  # lazy init
 
         # ─── Lazy-init all heavy systems (imported on demand) ──
-        self._init_lazy_systems()
+        if not os.environ.get("MYTHOS_QUICK_INIT"):
+            self._init_lazy_systems()
 
         # ─── Conecta Function Calling Engine ao LLM ─────────────
         function_calling.set_llm(self.llm)
+
+        # ─── Conecta LLM Router ao engine LLM para local inference ──
+        llm_router.set_engine_llm(self.llm)
 
         # ─── Modelo rapido 0.6B para saudações (lazy-load) ─────
         self._fast_llm = None
@@ -1115,6 +1139,13 @@ class AIAgent:
                             if draft_path and os.path.exists(draft_path):
                                 self.llm.load_draft_model(draft_path)
                                 cognition.update_model_status(True, is_fast=True)
+                            # Connect agent bridge for better tool calling
+                            try:
+                                from core.agent_bridge import agent_bridge
+                                agent_bridge.set_model(self.llm.model)
+                                _logger.info("Agent Bridge conectado ao modelo local")
+                            except Exception:
+                                pass
                     except Exception as e:
                         _logger.error("Erro ao carregar modelo local: %s", e)
                         cognition.handle_crash(e, "model_load")
@@ -1625,7 +1656,7 @@ class AIAgent:
                 tool_calls_log.append({"tool": tool_name, "params": params})
                 tool_results_log.append(result_str)
                 _logger.info("Tool executada do texto: %s com params=%s -> %s",
-                             tool_name, params, result.get("success", False))
+                             tool_name, params, result[:50] if isinstance(result, str) else result)
             except Exception as e:
                 err = str(e)[:200]
                 results_lines.append("  - %s: FAILED - %s" % (tool_name, err))
@@ -1835,6 +1866,14 @@ class AIAgent:
         self.conversation.add_assistant_message(response)
         return response
 
+    def request_cancel(self) -> None:
+        """Ask the current generation to stop after the next streamed token."""
+        self._cancel_requested = True
+
+    def clear_cancel(self) -> None:
+        """Clear a pending cancellation before starting new work."""
+        self._cancel_requested = False
+
     def process_message(self, user_input: str) -> str:
         """Process a user message with all Fable 5 systems.
 
@@ -1846,6 +1885,8 @@ class AIAgent:
         - Self-healing auto-recovery
         - Memory sleep cycle
         """
+
+        self._cancel_requested = False
 
         # ═══ NOVO: Reset session counter proativo ═══
         try:
@@ -1956,6 +1997,31 @@ class AIAgent:
             if self.on_status:
                 self.on_status("MYTHOS AI...")
             # For greetings: minimal prompt, no RAG, no tools, direct LLM
+            _logger.info("Request (greeting) - System prompt: LIGHT")
+            if getattr(config, 'HYBRID_MODE_ENABLED', False):
+                # Hybrid mode: use fast model (0.6B) + SYSTEM_PROMPT_LIGHT
+                _fast = self._get_fast_llm()
+                if _fast:
+                    _h_messages = [
+                        {"role": "system", "content": config.SYSTEM_PROMPT_LIGHT},
+                        {"role": "user", "content": user_input},
+                    ]
+                    try:
+                        _h_resp = _fast.create_chat_completion(
+                            messages=_h_messages, max_tokens=config.MODEL_QUICK_MAX_TOKENS,
+                            temperature=config.MODEL_TEMPERATURE, stop=[],
+                        )
+                        final_response = _h_resp["choices"][0]["message"]["content"]
+                        if final_response:
+                            final_response = self.llm._strip_think(final_response)
+                            self.conversation.add_assistant_message(final_response)
+                            final_response = self._execute_text_tool_calls(final_response, [], [])
+                            if self.on_response:
+                                self.on_response(final_response)
+                            return final_response
+                    except Exception:
+                        _logger.warning("Hybrid greeting: fast model failed, falling back", exc_info=True)
+            # Fallback: existing fast_llm_response
             messages = [
                 {"role": "system", "content": config.SYSTEM_PROMPT_LIGHT if config.USE_LIGHT_PROMPT else config.SYSTEM_PROMPT},
                 {"role": "user", "content": user_input},
@@ -2028,6 +2094,31 @@ class AIAgent:
         if is_simple_query:
             # Light system prompt for questions — avoid full personality/episodic rebuild
             # Usa prompt reduzido se modelo for pequeno
+            _logger.info("Request (simple_query) - System prompt: LIGHT")
+            if getattr(config, 'HYBRID_MODE_ENABLED', False):
+                # Hybrid mode: use fast model (0.6B) + SYSTEM_PROMPT_LIGHT
+                _fast = self._get_fast_llm()
+                if _fast and not tools:
+                    _h_messages = [{"role": "system", "content": config.SYSTEM_PROMPT_LIGHT}]
+                    recent = [m for m in self.conversation.messages if m.role in ('user', 'assistant')][-2:]
+                    for m in recent:
+                        _h_messages.append({"role": m.role, "content": m.content[:500]})
+                    try:
+                        _h_resp = _fast.create_chat_completion(
+                            messages=_h_messages, max_tokens=config.MODEL_QUICK_MAX_TOKENS,
+                            temperature=config.MODEL_TEMPERATURE, stop=[],
+                        )
+                        _h_text = _h_resp["choices"][0]["message"]["content"]
+                        if _h_text:
+                            _h_text = self.llm._strip_think(_h_text)
+                            self.conversation.add_assistant_message(_h_text)
+                            _h_text = self._execute_text_tool_calls(_h_text, [], [])
+                            if self.on_response:
+                                self.on_response(_h_text)
+                            return _h_text
+                    except Exception:
+                        _logger.warning("Hybrid simple query: fast model failed, falling back", exc_info=True)
+            # Fallback: use main model
             messages = [{"role": "system", "content": config.SYSTEM_PROMPT_LIGHT if config.USE_LIGHT_PROMPT else config.SYSTEM_PROMPT}]
             # Keep only last few messages for context
             recent = [m for m in self.conversation.messages if m.role in ('user', 'assistant')][-4:]
@@ -2073,6 +2164,16 @@ class AIAgent:
                 messages.insert(1, kb_msg)
         except Exception:
             _logger.warning("knowledge_base.get_context_for_query() failed", exc_info=True)
+
+        # ═══ 7.8 Inject Smart Memory Context (unified intelligence) ═══
+        try:
+            from core.smart_memory import smart_memory
+            smart_ctx = smart_memory.get_intelligent_context(user_input, max_tokens=2000)
+            if smart_ctx:
+                smart_msg = {"role": "system", "content": smart_ctx}
+                messages.insert(1, smart_msg)
+        except Exception:
+            _logger.warning("smart_memory.get_intelligent_context() failed", exc_info=True)
 
         # ═══ 8. Adaptive Reasoning: adjust compute based on task complexity ═══
         reasoning_profile = adaptive_reasoning.get_profile(
@@ -2129,7 +2230,7 @@ class AIAgent:
                 self.on_thinking(f"Processando..." if round_num == 0 else "Processando resultados...")
 
             try:
-                # Try local model first, then online backends
+                # Try local model first via engine.llm directly (llm_router.local_llm is separate)
                 backend_result = None
                 if self.llm.loaded:
                     backend_result = llm_router.chat_with_tools(
@@ -2151,16 +2252,25 @@ class AIAgent:
                     )
 
                 if not backend_result:
+                    if round_num == 0:
+                        final_response = "Nenhum modelo disponível. Aguarde o modelo local carregar."
+                        self.conversation.add_assistant_message(final_response)
                     continue
 
                 content = backend_result.get("content", "")
                 backend_calls = backend_result.get("tool_calls")
                 bc_text = str(backend_result)
 
-                if "Limite de taxa" in bc_text and round_num < max_rounds - 1:
-                    import time as _time
-                    _time.sleep(2 ** round_num)
-                    continue
+                if "Limite de taxa" in bc_text or "429" in bc_text:
+                    # API com rate limit - espera e tenta de novo
+                    if round_num < max_rounds - 1:
+                        import time as _time
+                        _time.sleep(min(2 ** round_num * 3, 15))
+                        continue
+                    else:
+                        final_response = "API com limite de taxa. Tente novamente em alguns segundos."
+                        self.conversation.add_assistant_message(final_response)
+                        continue
                 if "Erro" in bc_text or "Nenhum modelo" in bc_text:
                     continue
 
@@ -2259,7 +2369,24 @@ class AIAgent:
 
         if not final_response:
             if self.llm.loaded:
-                final_response = self.llm.chat(messages)
+                # Try agent bridge first (better tool calling for small models)
+                try:
+                    from core.agent_bridge import agent_bridge
+                    if agent_bridge.model is None:
+                        agent_bridge.set_model(self.llm.model)
+                    if agent_bridge.model:
+                        _logger.info("Using Agent Bridge for tool calling")
+                        final_response = agent_bridge.chat(
+                            user_input,
+                            history=[{"role": m.role, "content": m.content} for m in self.conversation.messages[-6:]],
+                            on_tool_call=lambda name, args: self.on_tool_call(name, args) if self.on_tool_call else None,
+                        )
+                except Exception as e:
+                    _logger.debug("Agent bridge failed, falling back: %s", e)
+
+                # Fallback to simple chat
+                if not final_response:
+                    final_response = self.llm.chat(messages)
             elif self._has_online_backend():
                 result = llm_router.chat_with_tools(messages, None, backend="groq")
                 final_response = result.get("content", "") if isinstance(result, dict) else str(result)
@@ -2270,6 +2397,33 @@ class AIAgent:
                     self.llm._strip_think(final_response, on_think_cb=lambda t: self._emit_thinking_extracted(t))
                 )
                 self.conversation.add_assistant_message(final_response)
+
+        # ═══ 10.5 Auto Model Escalation ═══
+        if final_response and not self._escalating and self.llm.loaded:
+            from core.model_escalator import detect_failure
+            is_fail, reason = detect_failure(final_response, user_input, has_tools=bool(tools))
+            if is_fail and self.on_status:
+                self.on_status(f"Modelo atual insuficiente ({reason}). Escalando...")
+                if self.on_thinking:
+                    self.on_thinking(f"Escalando para modelo superior... ({reason})")
+                self._escalating = True
+                try:
+                    from core.model_escalator import model_escalator
+                    ctx = {"status_callback": self.on_status}
+                    escalated = model_escalator.escalate(self, user_input, ctx)
+                    if escalated:
+                        final_response = escalated
+                        if self.on_status:
+                            self.on_status("Modelo superior resolveu a tarefa!")
+                    else:
+                        if self.on_status:
+                            self.on_status("Todos os modelos falharam. Usando resposta original.")
+                except Exception as e:
+                    _logger.error("Escalation error: %s", e)
+                finally:
+                    if self.on_thinking:
+                        self.on_thinking("")
+                    self._escalating = False
 
         # ═══ 11. Post-processing: skip heavy ops for simple queries ═══
         if final_response:
@@ -2287,6 +2441,12 @@ class AIAgent:
                         source="conversation",
                         metadata={"tags": ["conversation", "qa"]},
                     )
+                    # Smart Memory: learn from every interaction
+                    try:
+                        from core.smart_memory import smart_memory
+                        smart_memory.learn_from_interaction(user_input, final_response, success=True)
+                    except Exception:
+                        pass
                 except Exception as e:
                     _logger.error("Erro ao registrar aprendizado: %s", e)
             if not tool_calls_log:
@@ -2374,6 +2534,8 @@ class AIAgent:
                         max_tokens=config.MODEL_QUICK_MAX_TOKENS,
                         temperature=config.MODEL_TEMPERATURE,
                     ):
+                        if self._cancel_requested:
+                            break
                         collected += token
                         self.on_token(token)
                     if collected:
@@ -2388,6 +2550,8 @@ class AIAgent:
                         messages, max_tokens=config.MODEL_QUICK_MAX_TOKENS,
                         temperature=config.MODEL_TEMPERATURE,
                     ):
+                        if self._cancel_requested:
+                            break
                         collected += token
                         self.on_token(token)
                     if collected:
@@ -2428,7 +2592,7 @@ class AIAgent:
             if path and os.path.exists(path):
                 _logger.info("Carregando modelo rapido: %s", os.path.basename(path))
                 self._fast_llm = Llama(
-                    model_path=path, n_ctx=1024, n_threads=config.MODEL_THREADS,
+                    model_path=path, n_ctx=2048, n_threads=config.MODEL_THREADS,
                     verbose=False, use_mmap=config.GPU_MMAP,
                 )
                 return self._fast_llm
@@ -2459,6 +2623,8 @@ class AIAgent:
                         messages, max_tokens=max_tok, temperature=config.MODEL_TEMPERATURE,
                         stream=True,
                     ):
+                        if self._cancel_requested:
+                            break
                         chunk = token["choices"][0]["text"] if isinstance(token, dict) else str(token)
                         collected += chunk
                         self.on_token(chunk)
@@ -2480,6 +2646,8 @@ class AIAgent:
                     task_type=self._current_task_type,
                     max_tokens=max_tok, temperature=config.MODEL_TEMPERATURE,
                 ):
+                    if self._cancel_requested:
+                        break
                     collected += token
                     self.on_token(token)
                 if collected:
@@ -2496,6 +2664,8 @@ class AIAgent:
                 for token in self.llm.chat_stream(
                     messages, max_tokens=max_tok, temperature=config.MODEL_TEMPERATURE,
                 ):
+                    if self._cancel_requested:
+                        break
                     collected += token
                     self.on_token(token)
                 if collected:

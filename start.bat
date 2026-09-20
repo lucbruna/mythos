@@ -81,5 +81,6 @@ echo   ╚═══════════════════════�
 echo.
 echo   [INFO] Aguarde ~20s para o servidor carregar...
 
-uvicorn web.app:socket_app --host 0.0.0.0 --port 8000 --loop uvloop --http httptools --limit-concurrency 1000 --timeout-keep-alive 30 --ws-ping-interval 25 --ws-ping-timeout 10
+:: uvloop nao existe no Windows; uvicorn usa asyncio por padrao (web/app.py detecta uvloop no Linux)
+uvicorn web.app:socket_app --host 0.0.0.0 --port 8000 --http httptools --limit-concurrency 1000 --timeout-keep-alive 30 --ws-ping-interval 25 --ws-ping-timeout 10
 pause
