@@ -185,8 +185,9 @@ def main() -> None:
         messages = [{"role": "user", "content": "Responda apenas: ok"}]
         report["stream"]["in_process"] = _stream_metrics(
             lambda: (
-                chunk["choices"][0].get("delta", {}).get("content", "")
+                delta
                 for chunk in instance.create_chat_completion(messages=messages, max_tokens=16, stream=True)
+                if (delta := chunk["choices"][0].get("delta", {}).get("content", ""))
             ),
             args.iterations,
         )
