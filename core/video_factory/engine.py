@@ -97,9 +97,15 @@ class VideoFactory:
     def status(self) -> dict[str, Any]:
         """Informa capacidades locais e catálogos disponíveis."""
         kit = OUTPUT_DIR.parent.parent / "clones" / "volktra-editor" / "premium"
+        providers = {}
+        try:
+            from core.video_factory.providers import detectar_providers
+            providers = detectar_providers()
+        except Exception:
+            providers = {}
         return {
             "ativo": True,
-            "versao": "1.0.0",
+            "versao": "1.1.0",
             "ffmpeg": shutil.which("ffmpeg") is not None,
             "edge_tts": importlib.util.find_spec("edge_tts") is not None,
             "kit_mythos": kit.exists(),
@@ -107,6 +113,7 @@ class VideoFactory:
             "proporcoes": ["9:16", "16:9", "1:1"],
             "taste": self._taste.to_dict(),
             "jobs": len(self._jobs),
+            "providers": providers,
         }
 
     def obter_taste(self) -> dict[str, Any]:

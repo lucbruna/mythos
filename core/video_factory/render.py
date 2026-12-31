@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from core.video_factory.lingua import FORMATOS_FACELESS, extrair_palavras_chave, pontuar_gancho
 from core.video_factory.models import Scene, Script, TasteProfile, VideoFactoryError
+from core.video_factory.providers import detectar_providers, gerar_imagem_comfyui, prompt_cinematografico
 
 logger = logging.getLogger(__name__)
 
@@ -280,9 +281,20 @@ def renderizar_storyboard(
     pasta = caminho_saida(job_id)
     clipes: list[Path] = []
     slides: list[str] = []
+    imagens_ia: list[dict[str, Any]] = []
+    prov = detectar_providers()
+    usar_comfy = taste.usar_comfyui and prov["comfyui"]["running"] and bool(prov["comfyui"]["checkpoints"])
     for idx, cena in enumerate(roteiro.cenas):
         slide = renderizar_slide(cena, idx, len(roteiro.cenas), taste, pasta / f"slide-{idx + 1:02d}.png")
         slides.append(str(slide))
+        visual = slide
+        if usar_comfy:
+            destino_img = pasta / f"ia-{idx + 1:02d}.png"
+            prompt = prompt_cinematografico(cena.narracao or cena.visual, roteiro.tema, getattr(taste, "estilo_visual", "cinematic"))
+            res = gerar_imagem_comfyui(prompt, destino_img, width=768, height=1344 if taste.formato == "9:16" else 1024)
+            imagens_ia.append(res)
+            if res.get("ok") and destino_img.exists():
+                visual = destino_img
         audio: Path | None = None
         duracao = _duracao_estimada(cena.narracao)
         if com_voz:
@@ -291,7 +303,7 @@ def renderizar_storyboard(
                 audio = candidato
                 duracao = _duracao_arquivo(candidato) or duracao
         clipe = pasta / f"clipe-{idx + 1:02d}.mp4"
-        _ffmpeg_clipe(slide, audio, duracao, clipe, formato=taste.formato, cena_indice=idx)
+        _ffmpeg_clipe(visual, audio, duracao, clipe, formato=taste.formato, cena_indice=idx)
         clipes.append(clipe)
     bruto = pasta / "bruto.mp4"
     _concatenar(clipes, bruto)
@@ -313,6 +325,8 @@ def renderizar_storyboard(
         "formato": taste.formato,
         "cenas": len(roteiro.cenas),
         "motion": "kenburns-zoompan",
+        "imagens_ia": imagens_ia,
+        "provider": "comfyui" if usar_comfy else "slides-locais",
     }
 
 

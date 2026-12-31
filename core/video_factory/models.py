@@ -32,6 +32,8 @@ class TasteProfile:
     voz: str = "pt-BR-AntonioNeural"
     estilo: str = "mythos-financeiro"
     paleta: str = "mythos-neon"
+    estilo_visual: str = "cinematic"
+    usar_comfyui: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         """Serializa o perfil."""
