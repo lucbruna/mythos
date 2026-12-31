@@ -72,9 +72,14 @@ from core.voice_io import voice
 from core.rate_limiter import rate_limiter
 from core.shutdown import setup_signal_handlers, register_shutdown_callback
 from web.routes import router as api_router
+from web.video_factory_api import router as video_factory_router
 from core.auth import auth_manager, AUTH_ENABLED
 from core.error_tracking import init_sentry, capture_exception
 from core.performance_metrics import performance_metrics
+from core.volktra_manager import volktra_manager
+from core.local_llm_manager import local_llm_manager
+from core.volktra_bridge import volktra_bridge, VolktraBridgeError
+from starlette.concurrency import run_in_threadpool
 init_sentry()
 
 # ═══ Request Queue (Multi-Worker) ═════════════════════════════
@@ -147,6 +152,7 @@ sio = python_socketio.AsyncServer(
 # ═══ FastAPI App ═════════════════════════════════════════════
 app = FastAPI(title="MYTHOS AI", version=config.VERSION, docs_url="/docs", redoc_url="/redoc")
 app.include_router(api_router)
+app.include_router(video_factory_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -319,6 +325,93 @@ async def dashboard(request: Request):
 @app.get("/photo-editor", response_class=HTMLResponse)
 async def photo_editor_page(request: Request):
     return templates.TemplateResponse(request, "photo_editor_pro.html")
+
+
+# ─── VolktraEditor (unified Editor tab) ───────────────────────────────
+register_shutdown_callback(volktra_manager.stop)
+
+
+@app.get("/api/volktra/status")
+async def volktra_status():
+    """Return the status of the embedded VolktraEditor server."""
+    return JSONResponse(volktra_manager.get_status())
+
+
+@app.post("/api/volktra/start")
+async def volktra_start():
+    """Ensure the embedded VolktraEditor server is running."""
+    status = await run_in_threadpool(volktra_manager.ensure_running)
+    return JSONResponse(status)
+
+
+@app.post("/api/volktra/stop")
+async def volktra_stop():
+    """Stop the embedded VolktraEditor server."""
+    await run_in_threadpool(volktra_manager.stop)
+    return JSONResponse(volktra_manager.get_status())
+
+
+@app.get("/api/local-llm/status")
+async def local_llm_status():
+    """Return the status of the portable local llama-server inference backend."""
+    return JSONResponse(local_llm_manager.get_status())
+
+
+@app.post("/api/local-llm/start")
+async def local_llm_start():
+    """Ensure the local llama-server inference backend is running."""
+    status = await run_in_threadpool(local_llm_manager.ensure_running)
+    return JSONResponse(status)
+
+
+@app.get("/api/volktra/bridge/status")
+async def volktra_bridge_status():
+    """Return combined Volktra, Kit Mythos, OpenCode and local inference status."""
+    return JSONResponse(await run_in_threadpool(volktra_bridge.status))
+
+
+@app.get("/api/volktra/bridge/library")
+async def volktra_bridge_library():
+    """Return the Kit Mythos catalogs exposed by the embedded VolktraEditor."""
+    try:
+        return JSONResponse(await run_in_threadpool(volktra_bridge.get_library))
+    except VolktraBridgeError as exc:
+        return JSONResponse({"erro": str(exc)}, status_code=503)
+
+
+@app.post("/api/volktra/bridge/ai")
+async def volktra_bridge_ai(request: Request):
+    """Ask a free OpenCode model or the local LLM for editing help."""
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"erro": "JSON inválido."}, status_code=400)
+    try:
+        return JSONResponse(await run_in_threadpool(
+            volktra_bridge.ask_editor_ai,
+            data.get("prompt", ""),
+            data.get("modelo", ""),
+            data.get("origem", "opencode"),
+        ))
+    except VolktraBridgeError as exc:
+        return JSONResponse({"erro": str(exc)}, status_code=502)
+
+
+@app.post("/api/volktra/bridge/video")
+async def volktra_bridge_video(request: Request):
+    """Create a VolktraEditor video project from a natural-language prompt."""
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"erro": "JSON inválido."}, status_code=400)
+    try:
+        return JSONResponse(await run_in_threadpool(
+            volktra_bridge.create_video_from_prompt,
+            data.get("prompt", ""),
+            data.get("titulo", ""),
+        ))
+    except VolktraBridgeError as exc:
+        return JSONResponse({"erro": str(exc)}, status_code=502)
 
 
 @app.get("/motos", response_class=HTMLResponse)
@@ -3416,6 +3509,11 @@ async def on_startup():
     # Start background broadcaster
     broadcaster = threading.Thread(target=_dashboard_broadcaster, daemon=True)
     broadcaster.start()
+    # Start embedded VolktraEditor (lazy no-op if already running)
+    try:
+        await run_in_threadpool(volktra_manager.ensure_running)
+    except Exception as exc:
+        logger.warning("VolktraEditor startup skipped: %s", exc)
     print(f"\n[INICIO] MYTHOS AI (FastAPI) - http://localhost:{config.PORT}")
     print(f"   Workspace: {config.WORKSPACE_DIR}")
     print(f"   Models: {config.MODELS_DIR}")

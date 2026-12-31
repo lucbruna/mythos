@@ -1,0 +1,193 @@
+"""Testes da Fábrica Viral MYTHOS (pipeline original de vídeo)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from core.video_factory.edicao import gerar_ass, gerar_legendas, gerar_srt_vtt, plano_broll, plano_cortes, timeline_palavras
+from core.video_factory.lingua import (
+    FORMATOS_FACELESS,
+    extrair_palavras_chave,
+    gerar_postpack,
+    gerar_roteiro,
+    gerar_variantes,
+    pontuar_gancho,
+    pontuar_momento,
+)
+from core.video_factory.models import Scene, Script, TasteProfile, VideoFactoryError
+from core.video_factory.render import roteiro_faceless, renderizar_slide
+
+
+def _roteiro_exemplo() -> Script:
+    return Script(
+        tema="Finanças com IA",
+        titulo="Finanças com IA",
+        gancho="O erro que 90% das pessoas cometem com dinheiro",
+        cta="Comenta e segue",
+        cenas=[
+            Scene(indice=0, titulo="GANCHO", narracao="O erro com dinheiro custa caro.",
+                  visual="Close", keyword="dinheiro"),
+            Scene(indice=1, titulo="PROVA", narracao="Um , uh, dado muda tudo.",
+                  visual="Gráfico", keyword="dado"),
+        ],
+        palavras_chave=["dinheiro", "dado"],
+    )
+
+
+def test_taste_profile_roundtrip():
+    taste = TasteProfile(palavras_por_linha=2, formato="16:9")
+    assert TasteProfile.from_dict(taste.to_dict()).palavras_por_linha == 2
+    assert TasteProfile.from_dict({"formato": "1:1", "desconhecida": 1}).formato == "1:1"
+
+
+def test_pontuar_gancho_padroes_e_score():
+    resultado = pontuar_gancho("O erro que 90% das pessoas cometem com dinheiro?")
+    assert resultado["score"] > 55
+    assert "erro" in resultado["padroes"]
+    assert "numero" in resultado["padroes"]
+
+
+def test_extrair_palavras_chave():
+    chaves = extrair_palavras_chave(" Como usar IA para ganhar dinheiro com vídeos ")
+    assert "dinheiro" in chaves
+    assert len(chaves) <= 8
+
+
+def test_gerar_roteiro_deterministico():
+    roteiro = gerar_roteiro("Automação de vídeos", TasteProfile(), llm=None, total_cenas=4)
+    assert len(roteiro.cenas) == 4
+    assert roteiro.gancho
+    assert roteiro.cta
+    assert roteiro.origem == "local"
+
+
+def test_gerar_roteiro_com_llm_valido():
+    resposta = json.dumps({
+        "titulo": "Teste", "gancho": "Ninguém te contou isso", "cta": "Segue",
+        "cenas": [{"titulo": "A", "narracao": "Texto A", "visual": "V", "keyword": "ia"}],
+    })
+    roteiro = gerar_roteiro("IA", TasteProfile(), llm=lambda _p: resposta, total_cenas=3)
+    assert roteiro.origem == "llm"
+    assert roteiro.cenas[0].narracao == "Texto A"
+
+
+def test_gerar_roteiro_llm_invalido_faz_fallback():
+    roteiro = gerar_roteiro("IA", TasteProfile(), llm=lambda _p: "sem json", total_cenas=2)
+    assert roteiro.origem == "local"
+    assert len(roteiro.cenas) == 2
+
+
+def test_timeline_e_cortes_snap_palavra():
+    roteiro = _roteiro_exemplo()
+    palavras = timeline_palavras(roteiro.cenas)
+    assert len(palavras) >= 8
+    plano = plano_cortes(palavras, TasteProfile(), [{"inicio": 0.0, "fim": 5.0, "duracao": 5.0}])
+    assert 1 in plano["removidos_indices"]  # "um" é filling
+    texto_final = plano["texto_final"].lower().split()
+    assert "um" not in texto_final
+    assert "uh," not in texto_final and "uh" not in texto_final
+
+
+def test_legendas_ass_srt_vtt_com_destaque():
+    roteiro = _roteiro_exemplo()
+    taste = TasteProfile(destacar_dor_dinheiro=True)
+    legendas = gerar_legendas(roteiro.cenas, taste)
+    assert "[Events]" in legendas["ass"]
+    assert "&H0055B4FF" in legendas["ass"] or "&H0000D46A" in legendas["ass"]
+    srt, vtt = gerar_srt_vtt(timeline_palavras(roteiro.cenas), taste)
+    assert "1\n" in srt
+    assert vtt.startswith("WEBVTT")
+
+
+def test_broll_ancorado_por_palavra():
+    plano = plano_broll(_roteiro_exemplo().cenas, TasteProfile())
+    assert len(plano) == 2
+    assert plano[1]["ancora_palavra"] == 0
+    assert plano[0]["inicio_s"] == 0.0
+
+
+def test_postpack_plataformas_e_seo():
+    pack = gerar_postpack("IA", "Gancho", "CTA", ["dinheiro", "ia"])
+    assert set(pack["plataformas"]) == {"tiktok", "reels", "youtube_shorts", "x", "linkedin"}
+    assert pack["seo"]["titulo"]
+    assert "#Shorts" in pack["plataformas"]["youtube_shorts"]
+
+
+def test_variantes_e_momento():
+    roteiro = _roteiro_exemplo()
+    variantes = gerar_variantes(roteiro, TasteProfile(), total=3)
+    assert len(variantes) == 3
+    assert all(v["score"] >= 0 for v in variantes)
+    momento = pontuar_momento("Por que o dinheiro some? A resposta está em três erros evitáveis.", 0.8, 2)
+    assert momento["score"] > 40
+
+
+@pytest.mark.parametrize("formato", FORMATOS_FACELESS)
+def test_roteiro_faceless_todos_formatos(formato):
+    roteiro = roteiro_faceless("Investir", formato, "Gancho", "CTA")
+    assert roteiro.origem == "faceless"
+    assert len(roteiro.cenas) >= 4
+
+
+def test_roteiro_faceless_invalido():
+    with pytest.raises(VideoFactoryError):
+        roteiro_faceless("Tema", "invalido", "Gancho", "CTA")
+
+
+def test_renderizar_slide_png(tmp_path: Path):
+    cena = Scene(indice=0, titulo="Título", narracao="Narração de teste", visual="V", keyword="k")
+    destino = renderizar_slide(cena, 0, 1, TasteProfile(formato="1:1"), tmp_path / "slide.png")
+    assert destino.exists()
+    assert destino.stat().st_size > 5000
+
+
+def test_api_video_factory_endpoints(tmp_path: Path):
+    from fastapi.testclient import TestClient
+
+    from core.video_factory import video_factory
+    from web.app import app
+
+    with patch("core.video_factory.engine.OUTPUT_DIR", tmp_path), \
+         patch("web.video_factory_api.OUTPUT_DIR", tmp_path):
+        client = TestClient(app)
+        assert client.get("/api/video-factory/status").status_code == 200
+        assert client.get("/api/video-factory/taste").status_code == 200
+        updated = client.post("/api/video-factory/taste", json={"palavras_por_linha": 2})
+        assert updated.status_code == 200 and updated.json()["palavras_por_linha"] == 2
+
+        criado = client.post("/api/video-factory/jobs", json={
+            "tema": "IA para criadores", "formato": "9:16", "usar_llm": False,
+        })
+        assert criado.status_code == 200
+        job_id = criado.json()["job_id"]
+        assert client.get(f"/api/video-factory/jobs/{job_id}").status_code == 200
+        assert client.post(f"/api/video-factory/jobs/{job_id}/variants", json={"total": 2}).status_code == 200
+        assert client.post(f"/api/video-factory/jobs/{job_id}/repair", json={
+            "indice": 0, "nova_narracao": "Narração reparada",
+        }).status_code == 200
+
+        fake_video = tmp_path / job_id / f"{job_id}.mp4"
+        fake_video.parent.mkdir(parents=True, exist_ok=True)
+        fake_video.write_bytes(b"fake-mp4")
+        with patch("core.video_factory.engine.renderizar_storyboard", return_value={
+            "video": str(fake_video), "slides": [], "trilha": "", "voz": "", "formato": "9:16", "cenas": 1,
+        }), patch("core.video_factory.engine.pontuar_qualidade", return_value={"ok": True, "bytes": 9}):
+            render = client.post(f"/api/video-factory/jobs/{job_id}/render", json={"com_voz": False})
+            assert render.status_code == 200
+            assert render.json()["estado"] == "concluido"
+
+        assert client.get(f"/api/video-factory/jobs/{job_id}/media").status_code == 200
+        exported = client.post(f"/api/video-factory/jobs/{job_id}/export")
+        assert exported.status_code == 200
+        assert Path(exported.json()["zip"]).exists()
+
+        analyzed = client.post("/api/video-factory/analyze", json={"texto": "Gancho com dinheiro e erro?"})
+        assert analyzed.status_code == 200
+        assert analyzed.json()["gancho"]["score"] >= 0
+        faceless = client.post("/api/video-factory/faceless", json={"tema": "História", "formato": "story"})
+        assert faceless.status_code == 200
+        assert len(faceless.json()["roteiro"]["cenas"]) >= 4

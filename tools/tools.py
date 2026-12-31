@@ -14,6 +14,7 @@ import subprocess
 import datetime
 import requests
 import logging
+import urllib.request
 from typing import Optional, Any
 from core.personal_profile import profile as user_profile
 from core.sandbox_manager import sandbox_manager
@@ -1395,6 +1396,137 @@ TOOL_DOWNLOAD = {
 }
 
 
+TOOL_CLONE_SITE = {
+    "name": "clone_site",
+    "description": "Clona um site da internet: baixa o HTML, CSS, JS, imagens e outros assets para uma pasta local. Use para clonar sites completos. Parametro 'url' obrigatorio. Opcional 'destino' (pasta onde salvar).",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "url": {"type": "string", "description": "URL do site a clonar. Ex: https://www.autozone.com.br/"},
+            "destino": {"type": "string", "description": "Pasta onde salvar o site clonado. Ex: E:\\AutozoneClone. Se omitido, cria automaticamente em clones/site_<dominio>"},
+        },
+        "required": ["url"],
+    },
+}
+
+
+def clone_site(url: str, destino: str = "") -> str:
+    """Clona um site: baixa HTML + assets (CSS, JS, imagens)."""
+    try:
+        import urllib.request
+        import urllib.parse
+        import re as _re
+        import http.cookiejar
+
+        # Cookie jar para lidar com sites que exigem cookies
+        cookie_jar = http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookie_jar))
+
+        parsed = urllib.parse.urlparse(url)
+        domain = parsed.netloc.replace("www.", "") or "site"
+        site_dir = destino or os.path.join("clones", f"site_{domain}_{int(time.time())}")
+        site_dir = _normalize_path(site_dir)
+        os.makedirs(site_dir, exist_ok=True)
+
+        # Headers realistas de navegador
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+            "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Accept-Encoding": "identity",
+            "Connection": "keep-alive",
+            "Upgrade-Insecure-Requests": "1",
+            "Sec-Fetch-Dest": "document",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Site": "none",
+            "Sec-Fetch-User": "?1",
+            "Cache-Control": "max-age=0",
+        }
+
+        # 1. Baixar HTML principal
+        req = urllib.request.Request(url)
+        for k, v in headers.items():
+            req.add_header(k, v)
+        with opener.open(req, timeout=30) as response:
+            html = response.read().decode("utf-8", errors="replace")
+
+        index_path = os.path.join(site_dir, "index.html")
+        with open(index_path, "w", encoding="utf-8") as f:
+            f.write(html)
+
+        arquivos = [f"index.html ({_human_size(len(html))})"]
+
+        # 2. Extrair URLs dos assets
+        url_pattern = _re.compile(r'(?:src|href|action)=["\']([^"\']+)["\']')
+        asset_urls = set()
+        for match in url_pattern.finditer(html):
+            asset_url = match.group(1)
+            if asset_url.startswith(("javascript:", "mailto:", "tel:", "#", "data:")):
+                continue
+            if asset_url.startswith("//"):
+                asset_url = "https:" + asset_url
+            elif asset_url.startswith("/"):
+                asset_url = f"{parsed.scheme}://{parsed.netloc}{asset_url}"
+            elif not asset_url.startswith("http"):
+                asset_url = url.rstrip("/") + "/" + asset_url
+            # Filtrar apenas assets estaticos
+            ext = urllib.parse.urlparse(asset_url).path.lower()
+            if any(ext.endswith(e) for e in ['.css', '.js', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.ico', '.woff', '.woff2', '.ttf', '.otf', '.pdf']):
+                asset_urls.add(asset_url)
+
+        # 3. Baixar assets
+        assets_dir = os.path.join(site_dir, "assets")
+        os.makedirs(assets_dir, exist_ok=True)
+
+        baixados = 0
+        for asset_url in list(asset_urls)[:50]:  # max 50 assets
+            try:
+                req2 = urllib.request.Request(asset_url)
+                req2.add_header("User-Agent", headers["User-Agent"])
+                req2.add_header("Referer", url)
+                with opener.open(req2, timeout=15) as resp:
+                    data = resp.read()
+
+                parsed_asset = urllib.parse.urlparse(asset_url)
+                asset_name = os.path.basename(parsed_asset.path) or f"asset_{baixados}"
+                # Evitar conflitos de nome
+                asset_path = os.path.join(assets_dir, asset_name)
+                if os.path.exists(asset_path):
+                    name_base, ext = os.path.splitext(asset_name)
+                    asset_path = os.path.join(assets_dir, f"{name_base}_{baixados}{ext}")
+
+                with open(asset_path, "wb") as f:
+                    f.write(data)
+
+                arquivos.append(f"assets/{os.path.basename(asset_path)} ({_human_size(len(data))})")
+                baixados += 1
+            except Exception:
+                pass  # Ignorar assets que falharam
+
+        # 4. Salvar lista de arquivos
+        manifest = os.path.join(site_dir, "_manifest.txt")
+        with open(manifest, "w", encoding="utf-8") as f:
+            f.write(f"Site: {url}\n")
+            f.write(f"Clonado em: {time.strftime('%d/%m/%Y %H:%M:%S')}\n")
+            f.write(f"Total: {len(arquivos)} arquivos\n\n")
+            for arq in arquivos:
+                f.write(f"  - {arq}\n")
+
+        return json.dumps({
+            "success": True,
+            "message": f"Site clonado com sucesso!",
+            "url": url,
+            "destino": site_dir,
+            "arquivos_total": len(arquivos),
+            "html_tamanho": _human_size(len(html)),
+            "assets_baixados": baixados,
+            "arquivos": arquivos[:15],  # primeiros 15
+        }, ensure_ascii=False)
+
+    except Exception as e:
+        return json.dumps({"success": False, "error": f"Erro ao clonar site: {str(e)}"}, ensure_ascii=False)
+
+
 def baixar_arquivo(url: str, destino: str = "") -> str:
     try:
         if not online.is_online:
@@ -2155,6 +2287,114 @@ def photo_edit_action(image_path: str, operacao: str, **kwargs) -> str:
         return f"Erro ao editar foto: {e}"
 
 
+# ─── VolktraEditor / OpenCode Bridge Tool ──────────────────────────────────────
+
+TOOL_VOLKTRA = {
+    "name": "volktra",
+    "description": "Integra MYTHOS AI com o VolktraEditor (Kit Mythos) e IAs gratuitas do OpenCode: status, biblioteca, perguntas ao editor e criação de vídeos.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "acao": {
+                "type": "string",
+                "enum": ["status", "biblioteca", "perguntar", "criar_video"],
+                "description": "status (serviços), biblioteca (modelos/ganchos/temas do Kit Mythos), perguntar (IA grátis), criar_video (cria projeto no editor)",
+            },
+            "prompt": {"type": "string", "description": "Pergunta ou descrição do vídeo desejado"},
+            "titulo": {"type": "string", "description": "Título opcional do projeto de vídeo"},
+            "modelo": {"type": "string", "description": "Modelo OpenCode gratuito (padrão: opencode/iceman-free)"},
+            "origem": {"type": "string", "enum": ["opencode", "local"], "description": "Motor de IA para perguntar"},
+        },
+        "required": ["acao"],
+    },
+}
+
+
+def volktra_action(acao: str, **kwargs) -> str:
+    """Execute VolktraEditor / OpenCode bridge actions as a JSON string."""
+    try:
+        from core.volktra_bridge import volktra_bridge
+
+        if acao == "status":
+            result = volktra_bridge.status()
+        elif acao == "biblioteca":
+            result = volktra_bridge.get_library()
+        elif acao == "perguntar":
+            result = volktra_bridge.ask_editor_ai(
+                kwargs.get("prompt", ""),
+                kwargs.get("modelo", ""),
+                kwargs.get("origem", "opencode"),
+            )
+        elif acao == "criar_video":
+            result = volktra_bridge.create_video_from_prompt(kwargs.get("prompt", ""), kwargs.get("titulo", ""))
+        else:
+            return "Acao desconhecida. Use: status, biblioteca, perguntar, criar_video"
+        return json.dumps(result, ensure_ascii=False, default=str)
+    except Exception as e:
+        return f"Erro na ponte VolktraEditor: {e}"
+
+
+# ─── Fábrica Viral MYTHOS Tool ─────────────────────────────────────────────────
+
+TOOL_VIDEO_FACTORY = {
+    "name": "video_factory",
+    "description": (
+        "Fábrica Viral MYTHOS: cria roteiros virais com portão de revisão, renderiza MP4 local "
+        "(Edge TTS + Kit Mythos + ffmpeg), gera legendas ASS/SRT/VTT, cortes, variantes, "
+        "formatos faceless e pacotes de publicação por plataforma."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "acao": {
+                "type": "string",
+                "enum": ["status", "roteiro", "renderizar", "analisar", "faceless", "variantes", "exportar", "taste"],
+            },
+            "tema": {"type": "string", "description": "Tema ou título do vídeo"},
+            "job_id": {"type": "string", "description": "ID da produção"},
+            "texto": {"type": "string", "description": "Texto para análise de momento viral"},
+            "formato": {"type": "string", "description": "Proporção 9:16, 16:9, 1:1 ou formato faceless"},
+            "total": {"type": "integer", "description": "Quantidade de variantes (1-8)"},
+        },
+        "required": ["acao"],
+    },
+}
+
+
+def video_factory_action(acao: str, **kwargs) -> str:
+    """Execute Fábrica Viral MYTHOS actions as a JSON string."""
+    try:
+        from core.video_factory import video_factory
+
+        if acao == "status":
+            result = video_factory.status()
+        elif acao == "taste":
+            result = video_factory.atualizar_taste(kwargs) if kwargs else video_factory.obter_taste()
+        elif acao == "roteiro":
+            result = video_factory.criar_job(
+                kwargs.get("tema", ""), kwargs.get("formato", "9:16"),
+                usar_llm=bool(kwargs.get("usar_llm", True)),
+            )
+        elif acao == "renderizar":
+            result = video_factory.aprovar_e_renderizar(str(kwargs.get("job_id", "")))
+        elif acao == "analisar":
+            result = video_factory.analisar_momentos(kwargs.get("texto", ""))
+        elif acao == "faceless":
+            result = video_factory.criar_job(
+                kwargs.get("tema", ""), "9:16", usar_llm=False,
+                estilo_faceless=kwargs.get("formato", "top-n"),
+            )
+        elif acao == "variantes":
+            result = video_factory.gerar_variantes(str(kwargs.get("job_id", "")), int(kwargs.get("total", 3)))
+        elif acao == "exportar":
+            result = video_factory.exportar_pacote(str(kwargs.get("job_id", "")))
+        else:
+            return "Acao desconhecida. Use: status, taste, roteiro, renderizar, analisar, faceless, variantes, exportar"
+        return json.dumps(result, ensure_ascii=False, default=str)
+    except (ImportError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+        return f"Erro na Fábrica Viral MYTHOS: {exc}"
+
+
 # ─── TOOLS Registry ──────────────────────────────────────
 
 # ─── Asian AI Tools ──────────────────────────────────────
@@ -2530,6 +2770,766 @@ def video_edit_action(tipo: str, image_paths: list, **kwargs) -> str:
         return json.dumps({"error": str(e)}, ensure_ascii=False)
 
 
+# ─── VISUAL RAG TOOL ──────────────────────────────────
+
+TOOL_VISUAL_RAG = {
+    "name": "visual_rag",
+    "description": "Busca templates, presets, estilos visuais por similaridade semantica. Usa embeddings CLIP + keyword search.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "Descricao do que procura (ex: 'post instagram moderno azul')"},
+            "tipo": {"type": "string", "enum": ["template", "preset", "style", "font", "all"],
+                      "description": "Tipo de asset: template, preset, style, font, all"},
+            "categoria": {"type": "string", "description": "Categoria: social_media, marketing, presentation, design, color_grading, filters"},
+            "top_k": {"type": "integer", "description": "Numero de resultados (default 5)"},
+        },
+        "required": ["query"],
+    },
+}
+
+
+def visual_rag_action(query: str, tipo: str = "all", categoria: str = "", top_k: int = 5) -> str:
+    try:
+        from tools.visual_rag import visual_rag, AssetType
+        tipo_map = {"template": AssetType.TEMPLATE, "preset": AssetType.PRESET,
+                     "style": AssetType.STYLE, "font": AssetType.FONT}
+        asset_type = tipo_map.get(tipo)
+        cat = categoria if categoria else None
+        results = visual_rag.search(query, asset_type=asset_type, category=cat, top_k=top_k)
+        output = [{"id": a.id, "name": a.name, "type": a.type.value,
+                    "tags": a.tags, "description": a.description,
+                    "category": a.category, "score": round(s, 3)}
+                   for a, s in results]
+        return json.dumps({"results": output, "count": len(output)}, ensure_ascii=False)
+    except Exception as e:
+        logger.error("Visual RAG tool error: %s", e)
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+# ─── PROJECT PIPELINE TOOL ───────────────────────────
+
+TOOL_PROJECT_PIPELINE = {
+    "name": "project_pipeline",
+    "description": "Cria projetos de design completos automaticamente com IA. Gera layouts com templates, paletas, tipografia e composicao.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "topic": {"type": "string", "description": "Tema do projeto (ex: 'Restaurante Italiano', 'Curso de Programacao')"},
+            "project_type": {"type": "string",
+                              "enum": ["social_post", "social_story", "banner", "presentation", "flyer",
+                                       "logo", "thumbnail", "certificate", "business_card", "cover_photo",
+                                       "poster", "collage", "invitation", "menu", "newsletter"],
+                              "description": "Tipo de projeto"},
+            "style": {"type": "string", "enum": ["moderno", "minimalista", "vintage", "colorido", "elegante", "tech", "nature"],
+                       "description": "Estilo visual"},
+            "elements": {"type": "string", "description": "Elementos adicionais (ex: 'com foto de comida, precos e contato')"},
+        },
+        "required": ["topic", "project_type"],
+    },
+}
+
+
+def project_pipeline_action(topic: str, project_type: str = "social_post", style: str = "moderno", elements: str = "") -> str:
+    try:
+        from tools.project_pipeline import project_pipeline, ProjectType
+        pt_map = {pt.value: pt for pt in ProjectType}
+        ptype = pt_map.get(project_type, ProjectType.SOCIAL_POST)
+        plan = project_pipeline.plan_project(ptype, topic, style, elements)
+        result = project_pipeline.execute_plan(plan)
+        return json.dumps(result, ensure_ascii=False)
+    except Exception as e:
+        logger.error("Project pipeline tool error: %s", e)
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+# ─── GPU BATCH PROCESSOR TOOL ────────────────────────
+
+TOOL_GPU_BATCH = {
+    "name": "gpu_batch_process",
+    "description": "Processa imagens/videos em lote com aceleracao GPU/CUDA. Suporta batch de ate 100+ imagens simultaneamente.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "files": {"type": "string", "description": "Lista de caminhos separados por virgula ou padrao glob (ex: 'C:/fotos/*.jpg')"},
+            "operation": {"type": "string",
+                           "enum": ["enhance", "upscale", "denoise", "sharpen", "resize", "convert"],
+                           "description": "Operacao a aplicar em lote"},
+            "params_json": {"type": "string", "description": "Parametros adicionais em JSON (ex: '{\"scale\": 2}')"},
+        },
+        "required": ["files", "operation"],
+    },
+}
+
+
+def gpu_batch_action(files: str, operation: str, params_json: str = "{}") -> str:
+    try:
+        import glob as glob_mod
+        paths = []
+        for f in files.split(","):
+            f = f.strip()
+            matches = glob_mod.glob(f)
+            if matches:
+                paths.extend(matches)
+            elif os.path.exists(f):
+                paths.append(f)
+        if not paths:
+            return json.dumps({"error": "Nenhum arquivo encontrado"}, ensure_ascii=False)
+        params = json.loads(params_json) if params_json else {}
+        from tools.gpu_batch_processor import batch_process_images, gpu_batch_processor
+        def _op(img_path):
+            from PIL import Image
+            img = Image.open(img_path)
+            if operation == "resize":
+                w = params.get("width", img.width // 2)
+                h = params.get("height", img.height // 2)
+                img = img.resize((w, h), Image.LANCZOS)
+            elif operation == "convert":
+                fmt = params.get("format", "PNG")
+                output = img_path.rsplit(".", 1)[0] + f".{fmt.lower()}"
+                img.save(output, fmt)
+                return output
+            output = img_path.rsplit(".", 1)[0] + f"_{operation}.png"
+            img.save(output)
+            return output
+        results = batch_process_images(paths, _op, batch_size=params.get("batch_size", 4))
+        output = [{"file": paths[i], "success": r.success, "duration": round(r.duration, 2),
+                    "gpu": r.gpu_used} for i, r in enumerate(results)]
+        stats = gpu_batch_processor.get_stats()
+        return json.dumps({"results": output, "total": len(output),
+                            "success": sum(1 for r in results if r.success),
+                            "failed": sum(1 for r in results if not r.success),
+                            "stats": stats}, ensure_ascii=False)
+    except Exception as e:
+        logger.error("GPU batch tool error: %s", e)
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+# ─── CANVA / DESIGN SYSTEM TOOL ──────────────────────
+
+TOOL_CANVAS_DESIGN = {
+    "name": "canvas_design",
+    "description": "Cria designs profissionais estilo Canva com templates, layers, textos, formas, blend modes. Gera layouts completos.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "template": {"type": "string",
+                          "enum": ["social_post", "social_story", "banner", "presentation", "flyer",
+                                   "logo", "thumbnail", "certificate", "business_card", "cover_photo", "poster"],
+                          "description": "Template de design"},
+            "title": {"type": "string", "description": "Titulo principal do design"},
+            "subtitle": {"type": "string", "description": "Subtitulo ou texto secundario"},
+            "palette": {"type": "string", "description": "Paleta de cores em hex separadas por virgula (ex: '#ff0000,#00ff00,#0000ff')"},
+            "output_format": {"type": "string", "enum": ["png", "jpg", "webp"], "description": "Formato de saida"},
+        },
+        "required": ["template", "title"],
+    },
+}
+
+
+def canvas_design_action(template: str, title: str, subtitle: str = "", palette: str = "", output_format: str = "png") -> str:
+    try:
+        from tools.canvas_engine import CanvasEngine
+        engine = CanvasEngine()
+        w, h = engine._get_template_dimensions(template)
+        colors = [c.strip() for c in palette.split(",")] if palette else ["#1a1a2e", "#16213e", "#e94560"]
+        img = engine.create_design(template, title, subtitle, colors)
+        output_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "output", "designs")
+        os.makedirs(output_dir, exist_ok=True)
+        fname = f"design_{template}_{int(time.time())}.{output_format}"
+        out_path = os.path.join(output_dir, fname)
+        img.save(out_path)
+        return json.dumps({"success": True, "output_path": out_path,
+                            "template": template, "dimensions": f"{w}x{h}",
+                            "format": output_format}, ensure_ascii=False)
+    except Exception as e:
+        logger.error("Canvas design tool error: %s", e)
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# GIT TOOLS
+# ═══════════════════════════════════════════════════════════════════
+
+TOOL_GIT_CLONE = {
+    "name": "git_clone",
+    "description": "Clona um repositorio Git (GitHub, GitLab, etc). Retorna o caminho local.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "url": {"type": "string", "description": "URL do repositorio Git"},
+            "destino": {"type": "string", "description": "Pasta de destino (opcional)"},
+        },
+        "required": ["url"],
+    },
+}
+
+TOOL_GIT_STATUS = {
+    "name": "git_status",
+    "description": "Mostra status do repositorio Git (modificados, staged, untracked).",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "repo_path": {"type": "string", "description": "Caminho do repositorio"},
+        },
+    },
+}
+
+TOOL_GIT_COMMIT = {
+    "name": "git_commit",
+    "description": "Faz add + commit de arquivos no Git.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "message": {"type": "string", "description": "Mensagem do commit"},
+            "files": {"type": "string", "description": "Arquivos (default: todos)"},
+            "repo_path": {"type": "string", "description": "Caminho do repositorio"},
+        },
+        "required": ["message"],
+    },
+}
+
+TOOL_GIT_DIFF = {
+    "name": "git_diff",
+    "description": "Mostra diferencas Git (staged, unstaged, entre commits).",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "repo_path": {"type": "string", "description": "Caminho do repositorio"},
+            "target": {"type": "string", "description": "Comparar com branch/commit"},
+        },
+    },
+}
+
+TOOL_GIT_LOG = {
+    "name": "git_log",
+    "description": "Mostra historico de commits.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "repo_path": {"type": "string", "description": "Caminho do repositorio"},
+            "limit": {"type": "integer", "description": "Numero de commits (default: 10)"},
+        },
+    },
+}
+
+TOOL_GIT_BRANCH = {
+    "name": "git_branch",
+    "description": "Lista, cria, muda ou deleta branches.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["list", "create", "checkout", "delete"], "description": "Acao"},
+            "name": {"type": "string", "description": "Nome da branch"},
+            "repo_path": {"type": "string", "description": "Caminho do repositorio"},
+        },
+        "required": ["action"],
+    },
+}
+
+TOOL_GITHUB_SEARCH = {
+    "name": "github_search",
+    "description": "Busca repositorios no GitHub por palavra-chave.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "Termo de busca"},
+            "language": {"type": "string", "description": "Filtrar por linguagem"},
+            "sort": {"type": "string", "enum": ["stars", "forks", "updated"], "description": "Ordenar por"},
+            "limit": {"type": "integer", "description": "Numero de resultados (default: 5)"},
+        },
+        "required": ["query"],
+    },
+}
+
+# ═══════════════════════════════════════════════════════════════════
+# DOCUMENT TOOLS
+# ═══════════════════════════════════════════════════════════════════
+
+TOOL_GERAR_PDF = {
+    "name": "gerar_pdf",
+    "description": "Gera PDF a partir de texto/markdown/HTML. Suporta headers, listas, tabelas.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "conteudo": {"type": "string", "description": "Conteudo em texto ou markdown"},
+            "titulo": {"type": "string", "description": "Titulo do documento"},
+            "formato": {"type": "string", "enum": ["markdown", "html", "texto"], "description": "Formato do conteudo"},
+            "output_path": {"type": "string", "description": "Caminho de saida (opcional)"},
+        },
+        "required": ["conteudo"],
+    },
+}
+
+TOOL_GERAR_DOCX = {
+    "name": "gerar_docx",
+    "description": "Gera documento Word (.docx) a partir de texto/markdown.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "conteudo": {"type": "string", "description": "Conteudo em texto ou markdown"},
+            "titulo": {"type": "string", "description": "Titulo do documento"},
+            "output_path": {"type": "string", "description": "Caminho de saida (opcional)"},
+        },
+        "required": ["conteudo"],
+    },
+}
+
+TOOL_LER_PDF = {
+    "name": "ler_pdf",
+    "description": "Le e extrai texto de um arquivo PDF.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "pdf_path": {"type": "string", "description": "Caminho do PDF"},
+            "max_pages": {"type": "integer", "description": "Maximo de paginas (default: todas)"},
+        },
+        "required": ["pdf_path"],
+    },
+}
+
+# ═══════════════════════════════════════════════════════════════════
+# MEMORY TOOLS
+# ═══════════════════════════════════════════════════════════════════
+
+TOOL_MEMORIA_SALVAR = {
+    "name": "memoria_salvar",
+    "description": "Salva informacao na memoria do agente para consulta futura.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "chave": {"type": "string", "description": "Chave unica"},
+            "valor": {"type": "string", "description": "Conteudo a salvar"},
+            "categoria": {"type": "string", "description": "Categoria (preferencia, fato, tarefa, codigo)"},
+            "ttl_dias": {"type": "integer", "description": "Dias ate expirar (default: 30)"},
+        },
+        "required": ["chave", "valor"],
+    },
+}
+
+TOOL_MEMORIA_BUSCAR = {
+    "name": "memoria_buscar",
+    "description": "Busca informacao salva na memoria do agente.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "Termo de busca"},
+            "categoria": {"type": "string", "description": "Filtrar por categoria"},
+        },
+        "required": ["query"],
+    },
+}
+
+TOOL_MEMORIA_LISTAR = {
+    "name": "memoria_listar",
+    "description": "Lista todas as informacoes salvas na memoria.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "categoria": {"type": "string", "description": "Filtrar por categoria"},
+            "limit": {"type": "integer", "description": "Maximo de resultados (default: 20)"},
+        },
+    },
+}
+
+# ═══════════════════════════════════════════════════════════════════
+# DATABASE TOOLS
+# ═══════════════════════════════════════════════════════════════════
+
+TOOL_DB_QUERY = {
+    "name": "db_query",
+    "description": "Executa query SQL em banco SQLite.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "Query SQL"},
+            "db_path": {"type": "string", "description": "Caminho do banco (default: mythos.db)"},
+        },
+        "required": ["query"],
+    },
+}
+
+TOOL_DB_TABLES = {
+    "name": "db_tables",
+    "description": "Lista tabelas e schema de um banco SQLite.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "db_path": {"type": "string", "description": "Caminho do banco"},
+        },
+    },
+}
+
+TOOL_EXEC = {
+    "name": "execute_shell",
+    "description": "Executa comando shell/terminal no sistema operacional.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "command": {"type": "string", "description": "Comando shell para executar"},
+        },
+        "required": ["command"],
+    },
+}
+
+TOOL_WEBSEARCH = {
+    "name": "web_search",
+    "description": "Busca na web usando DuckDuckGo.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "Termo de busca"},
+        },
+        "required": ["query"],
+    },
+}
+
+
+# ═══════════════════════════════════════════════════════════════════
+# LINT / TEST / DEPENDENCY TOOLS
+# ═══════════════════════════════════════════════════════════════════
+
+TOOL_LINT = {
+    "name": "executar_lint",
+    "description": "Executa linter no codigo (flake8, ruff, eslint). Detecta automaticamente o linter disponivel.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "Arquivo ou pasta para analisar"},
+            "linter": {"type": "string", "enum": ["auto", "flake8", "ruff", "eslint", "pylint"],
+                       "description": "Linter a usar (auto detecta)"},
+        },
+        "required": ["path"],
+    },
+}
+
+TOOL_TEST = {
+    "name": "executar_testes",
+    "description": "Executa testes automaticos (pytest, unittest, npm test). Detecta o framework automaticamente.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "Arquivo de teste ou diretorio"},
+            "framework": {"type": "string", "enum": ["auto", "pytest", "unittest", "npm"],
+                         "description": "Framework de teste (auto detecta)"},
+            "verbose": {"type": "boolean", "description": "Saida detalhada"},
+        },
+        "required": ["path"],
+    },
+}
+
+TOOL_DEP = {
+    "name": "instalar_dependencia",
+    "description": "Instala dependencias de projeto (pip, npm). Detecta automaticamente o gerenciador.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "packages": {"type": "string", "description": "Pacotes para instalar (separados por espaco)"},
+            "gerenciador": {"type": "string", "enum": ["auto", "pip", "npm"],
+                           "description": "Gerenciador de pacotes"},
+            "arquivo": {"type": "string", "description": "Arquivo de requisitos (requirements.txt, package.json)"},
+        },
+    },
+}
+
+# ═══════════════════════════════════════════════════════════════════
+# GIT FUNCTIONS
+# ═══════════════════════════════════════════════════════════════════
+
+def git_clone_action(url: str, destino: str = "") -> str:
+    try:
+        import subprocess
+        if not destino:
+            repo_name = url.rstrip("/").split("/")[-1].replace(".git", "")
+            destino = os.path.join(os.getcwd(), repo_name)
+        result = subprocess.run(["git", "clone", url, destino], capture_output=True, text=True, timeout=120)
+        if result.returncode == 0:
+            return json.dumps({"success": True, "path": destino}, ensure_ascii=False)
+        return json.dumps({"error": result.stderr.strip()}, ensure_ascii=False)
+    except subprocess.TimeoutExpired:
+        return json.dumps({"error": "Clone timeout (120s)"}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def git_status_action(repo_path: str = "") -> str:
+    try:
+        import subprocess
+        result = subprocess.run(["git", "status", "--short"], capture_output=True, text=True, cwd=repo_path or None, timeout=30)
+        if result.returncode == 0:
+            files = [l.strip() for l in result.stdout.strip().split("\n") if l.strip()]
+            return json.dumps({"success": True, "modified_files": len(files), "files": files[:50]}, ensure_ascii=False)
+        return json.dumps({"error": result.stderr.strip()}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def git_commit_action(message: str, files: str = ".", repo_path: str = "") -> str:
+    try:
+        import subprocess
+        cwd = repo_path or None
+        subprocess.run(["git", "add", files], capture_output=True, text=True, cwd=cwd, timeout=30)
+        result = subprocess.run(["git", "commit", "-m", message], capture_output=True, text=True, cwd=cwd, timeout=30)
+        if result.returncode == 0:
+            return json.dumps({"success": True, "message": message, "output": result.stdout.strip()}, ensure_ascii=False)
+        return json.dumps({"error": result.stderr.strip()}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def git_diff_action(repo_path: str = "", target: str = "") -> str:
+    try:
+        import subprocess
+        cmd = ["git", "diff"]
+        if target:
+            cmd.append(target)
+        result = subprocess.run(cmd, capture_output=True, text=True, cwd=repo_path or None, timeout=30)
+        diff = result.stdout.strip()
+        if len(diff) > 3000:
+            diff = diff[:3000] + "\n... (truncado)"
+        return json.dumps({"success": True, "diff": diff}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def git_log_action(repo_path: str = "", limit: int = 10) -> str:
+    try:
+        import subprocess
+        result = subprocess.run(["git", "log", "--oneline", f"-{limit}"], capture_output=True, text=True, cwd=repo_path or None, timeout=30)
+        commits = [l.strip() for l in result.stdout.strip().split("\n") if l.strip()]
+        return json.dumps({"success": True, "count": len(commits), "commits": commits}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def git_branch_action(action: str, name: str = "", repo_path: str = "") -> str:
+    try:
+        import subprocess
+        cwd = repo_path or None
+        if action == "list":
+            result = subprocess.run(["git", "branch", "-a"], capture_output=True, text=True, cwd=cwd, timeout=30)
+            branches = [l.strip().replace("* ", "") for l in result.stdout.strip().split("\n") if l.strip()]
+            return json.dumps({"success": True, "branches": branches}, ensure_ascii=False)
+        elif action == "create" and name:
+            result = subprocess.run(["git", "checkout", "-b", name], capture_output=True, text=True, cwd=cwd, timeout=30)
+        elif action == "checkout" and name:
+            result = subprocess.run(["git", "checkout", name], capture_output=True, text=True, cwd=cwd, timeout=30)
+        elif action == "delete" and name:
+            result = subprocess.run(["git", "branch", "-D", name], capture_output=True, text=True, cwd=cwd, timeout=30)
+        else:
+            return json.dumps({"error": f"Acao '{action}' invalida"}, ensure_ascii=False)
+        if result.returncode == 0:
+            return json.dumps({"success": True, "action": action, "branch": name}, ensure_ascii=False)
+        return json.dumps({"error": result.stderr.strip()}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def github_search_action(query: str, language: str = "", sort: str = "stars", limit: int = 5) -> str:
+    try:
+        url = f"https://api.github.com/search/repositories?q={query}"
+        if language:
+            url += f"+language:{language}"
+        url += f"&sort={sort}&per_page={limit}"
+        req = urllib.request.Request(url, headers={"Accept": "application/vnd.github.v3+json"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode())
+        repos = [{"name": i["full_name"], "stars": i["stargazers_count"], "description": (i.get("description") or "")[:100], "url": i["html_url"], "language": i.get("language", "")} for i in data.get("items", [])[:limit]]
+        return json.dumps({"success": True, "count": len(repos), "repos": repos}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# DOCUMENT FUNCTIONS
+# ═══════════════════════════════════════════════════════════════════
+
+def gerar_pdf_action(conteudo: str, titulo: str = "", formato: str = "markdown", output_path: str = "") -> str:
+    try:
+        from reportlab.lib.pagesizes import A4
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+        from reportlab.lib.styles import getSampleStyleSheet
+        if not output_path:
+            output_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "output", "documents")
+            os.makedirs(output_dir, exist_ok=True)
+            output_path = os.path.join(output_dir, f"documento_{int(time.time())}.pdf")
+        doc = SimpleDocTemplate(output_path, pagesize=A4)
+        styles = getSampleStyleSheet()
+        story = []
+        if titulo:
+            story.append(Paragraph(titulo, styles["Title"]))
+            story.append(Spacer(1, 12))
+        for line in conteudo.split("\n"):
+            if line.startswith("## "):
+                story.append(Paragraph(line[3:], styles["Heading2"]))
+            elif line.startswith("# "):
+                story.append(Paragraph(line[2:], styles["Heading1"]))
+            elif line.startswith("- "):
+                story.append(Paragraph(f"&bull; {line[2:]}", styles["Normal"]))
+            elif line.strip():
+                story.append(Paragraph(line, styles["Normal"]))
+            story.append(Spacer(1, 6))
+        doc.build(story)
+        return json.dumps({"success": True, "output_path": output_path, "format": "pdf"}, ensure_ascii=False)
+    except ImportError:
+        return json.dumps({"error": "pip install reportlab"}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def gerar_docx_action(conteudo: str, titulo: str = "", output_path: str = "") -> str:
+    try:
+        from docx import Document as DocxDoc
+        if not output_path:
+            output_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "output", "documents")
+            os.makedirs(output_dir, exist_ok=True)
+            output_path = os.path.join(output_dir, f"documento_{int(time.time())}.docx")
+        doc = DocxDoc()
+        if titulo:
+            doc.add_heading(titulo, level=0)
+        for line in conteudo.split("\n"):
+            if line.startswith("## "):
+                doc.add_heading(line[3:], level=2)
+            elif line.startswith("# "):
+                doc.add_heading(line[2:], level=1)
+            elif line.startswith("- "):
+                doc.add_paragraph(line[2:], style="List Bullet")
+            elif line.strip():
+                doc.add_paragraph(line)
+        doc.save(output_path)
+        return json.dumps({"success": True, "output_path": output_path, "format": "docx"}, ensure_ascii=False)
+    except ImportError:
+        return json.dumps({"error": "pip install python-docx"}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def ler_pdf_action(pdf_path: str, max_pages: int = 0) -> str:
+    try:
+        import PyPDF2
+        reader = PyPDF2.PdfReader(pdf_path)
+        total = len(reader.pages)
+        pages_to_read = min(total, max_pages) if max_pages > 0 else total
+        text = ""
+        for i in range(pages_to_read):
+            text += reader.pages[i].extract_text() or ""
+        if len(text) > 5000:
+            text = text[:5000] + "\n... (truncado)"
+        return json.dumps({"success": True, "pages": total, "text": text}, ensure_ascii=False)
+    except ImportError:
+        return json.dumps({"error": "pip install PyPDF2"}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# MEMORY FUNCTIONS
+# ═══════════════════════════════════════════════════════════════════
+
+def _get_mem_file():
+    mem_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "core", "data", "agent_memory")
+    os.makedirs(mem_dir, exist_ok=True)
+    return os.path.join(mem_dir, "memory.json")
+
+
+def memoria_salvar_action(chave: str, valor: str, categoria: str = "geral", ttl_dias: int = 30) -> str:
+    try:
+        mem_file = _get_mem_file()
+        memory = {}
+        if os.path.exists(mem_file):
+            with open(mem_file, "r", encoding="utf-8") as f:
+                memory = json.load(f)
+        memory[chave] = {"valor": valor, "categoria": categoria, "criado": time.time(), "expira": time.time() + (ttl_dias * 86400), "acessos": 0}
+        with open(mem_file, "w", encoding="utf-8") as f:
+            json.dump(memory, f, ensure_ascii=False, indent=2)
+        return json.dumps({"success": True, "chave": chave}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def memoria_buscar_action(query: str, categoria: str = "") -> str:
+    try:
+        mem_file = _get_mem_file()
+        if not os.path.exists(mem_file):
+            return json.dumps({"success": True, "results": []}, ensure_ascii=False)
+        with open(mem_file, "r", encoding="utf-8") as f:
+            memory = json.load(f)
+        now = time.time()
+        results = []
+        for k, v in memory.items():
+            if v.get("expira", 0) < now:
+                continue
+            if categoria and v.get("categoria") != categoria:
+                continue
+            if query.lower() in k.lower() or query.lower() in v.get("valor", "").lower():
+                v["acessos"] = v.get("acessos", 0) + 1
+                results.append({"chave": k, "valor": v["valor"][:500], "categoria": v.get("categoria", "")})
+        with open(mem_file, "w", encoding="utf-8") as f:
+            json.dump(memory, f, ensure_ascii=False, indent=2)
+        return json.dumps({"success": True, "count": len(results), "results": results[:10]}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def memoria_listar_action(categoria: str = "", limit: int = 20) -> str:
+    try:
+        mem_file = _get_mem_file()
+        if not os.path.exists(mem_file):
+            return json.dumps({"success": True, "items": []}, ensure_ascii=False)
+        with open(mem_file, "r", encoding="utf-8") as f:
+            memory = json.load(f)
+        now = time.time()
+        items = [{"chave": k, "valor": v["valor"][:200], "categoria": v.get("categoria", "")} for k, v in memory.items() if v.get("expira", 0) >= now and (not categoria or v.get("categoria") == categoria)]
+        return json.dumps({"success": True, "count": len(items), "items": items[:limit]}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# DATABASE FUNCTIONS
+# ═══════════════════════════════════════════════════════════════════
+
+def db_query_action(query: str, db_path: str = "mythos.db") -> str:
+    try:
+        import sqlite3
+        if not os.path.isabs(db_path):
+            db_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", db_path)
+        conn = sqlite3.connect(db_path)
+        cursor = conn.cursor()
+        cursor.execute(query)
+        if query.strip().upper().startswith(("SELECT", "PRAGMA")):
+            rows = cursor.fetchall()
+            cols = [d[0] for d in cursor.description] if cursor.description else []
+            conn.close()
+            return json.dumps({"success": True, "rows": len(rows), "columns": cols, "data": [dict(zip(cols, r)) for r in rows[:100]]}, ensure_ascii=False, default=str)
+        else:
+            conn.commit()
+            affected = cursor.rowcount
+            conn.close()
+            return json.dumps({"success": True, "affected_rows": affected}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def db_tables_action(db_path: str = "mythos.db") -> str:
+    try:
+        import sqlite3
+        if not os.path.isabs(db_path):
+            db_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", db_path)
+        conn = sqlite3.connect(db_path)
+        cursor = conn.cursor()
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+        tables = [row[0] for row in cursor.fetchall()]
+        schemas = {}
+        for t in tables:
+            cursor.execute(f"PRAGMA table_info({t})")
+            schemas[t] = [{"name": r[1], "type": r[2], "pk": bool(r[5])} for r in cursor.fetchall()]
+        conn.close()
+        return json.dumps({"success": True, "count": len(tables), "tables": tables, "schemas": schemas}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
 TOOLS = {
     "run_python": {"fn": run_python_action, "schema": TOOL_1},
     "gerar_imagem": {"fn": generate_image, "schema": TOOL_2},
@@ -2587,9 +3587,44 @@ TOOLS = {
     "western_ai": {"fn": western_ai_action, "schema": TOOL_WESTERN_AI},
     "global_ai": {"fn": global_ai_action, "schema": TOOL_GLOBAL_AI},
     "baixar_arquivo": {"fn": baixar_arquivo, "schema": TOOL_DOWNLOAD},
+    "clone_site": {"fn": clone_site, "schema": TOOL_CLONE_SITE},
     "zipar": {"fn": zipar, "schema": TOOL_ZIP},
     "descompactar": {"fn": descompactar, "schema": TOOL_UNZIP},
     "substituir_no_arquivo": {"fn": substituir_no_arquivo, "schema": TOOL_REPLACE},
+    "visual_rag": {"fn": visual_rag_action, "schema": TOOL_VISUAL_RAG},
+    "project_pipeline": {"fn": project_pipeline_action, "schema": TOOL_PROJECT_PIPELINE},
+    "gpu_batch_process": {"fn": gpu_batch_action, "schema": TOOL_GPU_BATCH},
+    "canvas_design": {"fn": canvas_design_action, "schema": TOOL_CANVAS_DESIGN},
+    "volktra": {"fn": volktra_action, "schema": TOOL_VOLKTRA},
+    "video_factory": {"fn": video_factory_action, "schema": TOOL_VIDEO_FACTORY},
+
+    # ═══ ALIASES (nomes fantasma do system prompt) ═══
+    "execute_python": {"fn": run_python_action, "schema": TOOL_1},
+    "execute_shell": {"fn": run_command, "schema": TOOL_EXEC},
+    "web_search": {"fn": enhanced_search, "schema": TOOL_WEBSEARCH},
+    "github_search": {"fn": github_search_action, "schema": TOOL_GITHUB_SEARCH},
+    "git_clone": {"fn": git_clone_action, "schema": TOOL_GIT_CLONE},
+
+    # ═══ GIT TOOLS ═══
+    "git_status": {"fn": git_status_action, "schema": TOOL_GIT_STATUS},
+    "git_commit": {"fn": git_commit_action, "schema": TOOL_GIT_COMMIT},
+    "git_diff": {"fn": git_diff_action, "schema": TOOL_GIT_DIFF},
+    "git_log": {"fn": git_log_action, "schema": TOOL_GIT_LOG},
+    "git_branch": {"fn": git_branch_action, "schema": TOOL_GIT_BRANCH},
+
+    # ═══ DOCUMENT TOOLS ═══
+    "gerar_pdf": {"fn": gerar_pdf_action, "schema": TOOL_GERAR_PDF},
+    "gerar_docx": {"fn": gerar_docx_action, "schema": TOOL_GERAR_DOCX},
+    "ler_pdf": {"fn": ler_pdf_action, "schema": TOOL_LER_PDF},
+
+    # ═══ MEMORY TOOLS ═══
+    "memoria_salvar": {"fn": memoria_salvar_action, "schema": TOOL_MEMORIA_SALVAR},
+    "memoria_buscar": {"fn": memoria_buscar_action, "schema": TOOL_MEMORIA_BUSCAR},
+    "memoria_listar": {"fn": memoria_listar_action, "schema": TOOL_MEMORIA_LISTAR},
+
+    # ═══ DATABASE TOOLS ═══
+    "db_query": {"fn": db_query_action, "schema": TOOL_DB_QUERY},
+    "db_tables": {"fn": db_tables_action, "schema": TOOL_DB_TABLES},
 }
 
 

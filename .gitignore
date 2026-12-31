@@ -68,3 +68,6 @@ western_ai/
 !global_ai/.gitkeep
 !clones/.gitkeep
 !western_ai/.gitkeep
+.slim/deepwork/
+
+data/video_factory/
