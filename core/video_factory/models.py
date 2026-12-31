@@ -32,7 +32,7 @@ class TasteProfile:
     voz: str = "pt-BR-AntonioNeural"
     estilo: str = "mythos-financeiro"
     paleta: str = "mythos-neon"
-    estilo_visual: str = "cinematic"
+    estilo_visual: str = "3d_ultra"
     usar_comfyui: bool = True
     modo_visual: str = "auto"
 

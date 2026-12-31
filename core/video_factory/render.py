@@ -330,7 +330,7 @@ def renderizar_storyboard(
     clipes_wan: list[dict[str, Any]] = []
     prov = detectar_providers()
     modo = getattr(taste, "modo_visual", "auto")
-    estilo = getattr(taste, "estilo_visual", "cinematic")
+    estilo = getattr(taste, "estilo_visual", "3d_ultra")
     usar_comfy = (
         modo in ("auto", "comfyui", "wan")
         and taste.usar_comfyui
@@ -348,15 +348,26 @@ def renderizar_storyboard(
         visual = slide
         if usar_comfy:
             destino_img = pasta / f"ia-{idx + 1:02d}.png"
-            prompt = prompt_cinematografico(cena.narracao or cena.visual, roteiro.tema, estilo)
+            prompt = prompt_cinematografico(cena.narracao or cena.visual, roteiro.tema, estilo, cena.visual)
+            largura, altura = (512, 896) if taste.formato == "9:16" else (896, 512)
             res = gerar_imagem_comfyui(
-                prompt, destino_img,
-                width=768 if taste.formato == "9:16" else 1024,
-                height=1344 if taste.formato == "9:16" else 768,
+                prompt, destino_img, width=largura, height=altura, steps=18, timeout_s=240.0,
             )
+            if not res.get("ok"):
+                logger.warning("ComfyUI falhou cena %d, tentando resolução reduzida: %s", idx + 1, res.get("erro"))
+                res = gerar_imagem_comfyui(
+                    prompt, destino_img, width=384, height=672, steps=14, timeout_s=180.0,
+                )
             imagens_ia.append(res)
             if res.get("ok") and destino_img.exists():
                 visual = destino_img
+            elif modo in ("wan", "comfyui"):
+                raise VideoFactoryError(
+                    f"ComfyUI não gerou a imagem da cena {idx + 1}: {res.get('erro', 'erro desconhecido')}. "
+                    "Inicie o ComfyUI em http://127.0.0.1:8188 e tente novamente (sem fallback para slides)."
+                )
+            else:
+                logger.warning("Cena %d usando slide local (ComfyUI indisponível)", idx + 1)
         audio: Path | None = None
         duracao = _duracao_estimada(cena.narracao)
         if com_voz:
@@ -370,11 +381,18 @@ def renderizar_storyboard(
             if progresso:
                 progresso(f"Cena {idx + 1}/{total}: Wan 2.1 animando (pode levar minutos)")
             destino_wan = pasta / f"wan-{idx + 1:02d}.mp4"
-            motion_prompt = prompt_animacao_cena(cena.narracao or cena.visual, roteiro.tema, estilo)
+            motion_prompt = prompt_animacao_cena(cena.narracao or cena.visual, roteiro.tema, estilo, cena.visual)
             res_wan = gerar_clipe_wangp(motion_prompt, visual, destino_wan)
             clipes_wan.append(res_wan)
             if res_wan.get("ok") and destino_wan.exists():
                 video_wan = destino_wan
+            elif modo == "wan":
+                raise VideoFactoryError(
+                    f"Wan 2.1 não animou a cena {idx + 1}: {res_wan.get('erro', 'erro desconhecido')}. "
+                    "Verifique E:\\WanGP-main e tente novamente (sem fallback para slides)."
+                )
+            else:
+                logger.warning("Cena %d usando Ken Burns local (Wan 2.1 indisponível)", idx + 1)
         if video_wan is not None:
             _ffmpeg_video_clipe(video_wan, audio, duracao, clipe, formato=taste.formato)
         else:

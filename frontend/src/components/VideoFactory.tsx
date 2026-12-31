@@ -60,7 +60,8 @@ export function VideoFactory({ addToast }: { addToast: (type: Toast['type'], mes
   const [comMusica, setComMusica] = useState(true)
   const [usarLlm, setUsarLlm] = useState(false)
   const [modoVisual, setModoVisual] = useState('auto')
-  const [estiloVisual, setEstiloVisual] = useState('cinematic')
+  const [estiloVisual, setEstiloVisual] = useState('3d_ultra')
+  const [roteiroDetalhado, setRoteiroDetalhado] = useState('')
   const [progress, setProgress] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [job, setJob] = useState<Job | null>(null)
@@ -83,11 +84,11 @@ export function VideoFactory({ addToast }: { addToast: (type: Toast['type'], mes
   const cenas = job?.roteiro?.cenas || []
 
   const criar = async () => {
-    if (!tema.trim()) return
+    if (!tema.trim() && !roteiroDetalhado.trim()) return
     setBusy('roteiro'); setRender(null)
     try {
       const data = await api<Job>('/api/video-factory/jobs', {
-        method: 'POST', body: JSON.stringify({ tema, formato, usar_llm: usarLlm, com_voz: comVoz, com_musica: comMusica, estilo_faceless: faceless }),
+        method: 'POST', body: JSON.stringify({ tema, formato, usar_llm: usarLlm, com_voz: comVoz, com_musica: comMusica, estilo_faceless: faceless, roteiro_detalhado: roteiroDetalhado }),
       })
       setJob(data); addToast('success', `Roteiro criado (${data.job_id}) — revise antes de renderizar`)
       refresh()
@@ -122,10 +123,10 @@ export function VideoFactory({ addToast }: { addToast: (type: Toast['type'], mes
     finally { setBusy(null); setProgress('') }
   }
 
-  const reparar = async (indice: number, nova_narracao: string, novo_titulo: string) => {
+  const reparar = async (indice: number, nova_narracao: string, novo_titulo: string, nova_visual: string) => {
     if (!job) return
     try {
-      await api(`/api/video-factory/jobs/${job.job_id}/repair`, { method: 'POST', body: JSON.stringify({ indice, nova_narracao, novo_titulo }) })
+      await api(`/api/video-factory/jobs/${job.job_id}/repair`, { method: 'POST', body: JSON.stringify({ indice, nova_narracao, novo_titulo, nova_visual }) })
       addToast('success', `Cena ${indice + 1} reparada`)
     } catch (e) { addToast('error', String(e instanceof Error ? e.message : e)) }
   }
@@ -240,6 +241,12 @@ export function VideoFactory({ addToast }: { addToast: (type: Toast['type'], mes
               </div>
             </div>
             <div>
+              <div className="text-[11px] text-slate-400 mb-1.5">Roteiro detalhado (HOOK / ATOS, opcional)</div>
+              <textarea value={roteiroDetalhado} onChange={(e) => setRoteiroDetalhado(e.target.value)} rows={3}
+                placeholder={'HOOK [0-30s]\n01 Narração: "..." | Persian empire map India Egypt, whip pan zoom'}
+                className="w-full bg-black/20 border border-white/10 rounded-lg px-2 py-1.5 text-[11px] text-slate-200 outline-none resize-none placeholder:text-slate-600" />
+            </div>
+            <div>
               <div className="text-[11px] text-slate-400 mb-1.5">Estilo visual / prompt</div>
               <select value={estiloVisual} onChange={(e) => setEstiloVisual(e.target.value)}
                 className="w-full bg-black/30 border border-white/10 rounded-lg px-2 py-1.5 text-xs text-slate-200 outline-none">
@@ -334,9 +341,14 @@ export function VideoFactory({ addToast }: { addToast: (type: Toast['type'], mes
                       </div>
                       <textarea value={c.narracao} onChange={(e) => setCena(c.indice, { narracao: e.target.value })} rows={2}
                         className="w-full bg-transparent text-sm text-slate-200 outline-none resize-none" />
-                      <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
-                        <div className="text-[10px] text-slate-500">visual: {c.visual} • keyword: <span className="text-slate-300">{c.keyword}</span></div>
-                        <button onClick={() => reparar(c.indice, c.narracao, c.titulo)} className="text-[10px] px-2 py-1 rounded border border-white/10 text-slate-300 hover:bg-white/5">Salvar reparo</button>
+                      <div className="mt-2 space-y-1.5">
+                        <div className="text-[10px] text-slate-400">Direção visual / câmera (prompt ComfyUI + Wan 2.1):</div>
+                        <input value={c.visual || ''} onChange={(e) => setCena(c.indice, { visual: e.target.value })}
+                          className="w-full bg-black/30 border border-white/10 rounded px-2 py-1 text-[11px] text-amber-200 outline-none focus:border-cyan-400/40" />
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-[10px] text-slate-500">keyword: <span className="text-slate-300">{c.keyword}</span></div>
+                          <button onClick={() => reparar(c.indice, c.narracao, c.titulo, c.visual || '')} className="text-[10px] px-2 py-1 rounded border border-white/10 text-slate-300 hover:bg-white/5">Salvar reparo</button>
+                        </div>
                       </div>
                     </div>
                   ))}

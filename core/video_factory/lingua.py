@@ -268,3 +268,70 @@ def gerar_variantes(roteiro: Script, taste: TasteProfile, total: int = 3) -> lis
             "roteiro": copia,
         })
     return variantes
+
+
+_SECAO_RE = re.compile(
+    r"^\s*(HOOK|ATO\s*\d+|CAP[ÍI]TULO\s*\d*|INTRO|OUTRO|CONCLUS[ÃA]O|EP[ÍI]LOGO)\b(.*)$",
+    re.IGNORECASE,
+)
+_CENA_RE = re.compile(
+    r'^\s*(\d{1,3})\s*[\.\)]?\s*Narra[çc][ãa]o\s*:\s*(?:"(.+?)"|(.+?))\s*(?:\|\s*(.+))?\s*$',
+    re.IGNORECASE,
+)
+
+
+def importar_roteiro_detalhado(texto: str, tema: str = "") -> Script:
+    """Importa roteiro detalhado no formato HOOK/ATO com Narração + direção visual.
+
+    Exemplo de linha aceita:
+        01 Narração: "Os persas criaram o maior império..." | Persian empire map India Egypt, whip pan zoom
+
+    A direção após `|` vira `Scene.visual` e alimenta diretamente os prompts do
+    ComfyUI e do Wan 2.1 (câmera, enquadramento, sujeito e movimento).
+    """
+    if not texto.strip():
+        raise ValueError("Roteiro vazio")
+    secao = ""
+    secao_titulo = ""
+    cenas: list[Scene] = []
+    for linha in texto.splitlines():
+        sec = _SECAO_RE.match(linha)
+        if sec:
+            secao = re.sub(r"\s+", " ", sec.group(0)).strip()
+            secao_titulo = sec.group(2).strip(" []-–")
+            continue
+        m = _CENA_RE.match(linha)
+        if not m:
+            continue
+        numero = int(m.group(1))
+        fala = (m.group(2) or m.group(3) or "").strip()
+        direcao = (m.group(4) or "").strip()
+        if not fala:
+            continue
+        titulo = secao if secao else f"CENA {numero:02d}"
+        cenas.append(Scene(
+            indice=len(cenas),
+            titulo=titulo[:80],
+            narracao=fala,
+            visual=direcao or f"cinematic depiction of {fala[:90]}",
+            keyword=extrair_palavras_chave(fala, 2)[0] if extrair_palavras_chave(fala, 2) else tema or "cena",
+            gancho=fala if not cenas else "",
+            inicio_palavra=0,
+            fim_palavra=len(fala.split()),
+        ))
+    if not cenas:
+        raise ValueError(
+            "Nenhuma cena encontrada. Use linhas no formato: "
+            '01 Narração: "texto" | direção visual e câmera'
+        )
+    titulo_geral = secao_titulo or tema or cenas[0].narracao[:70]
+    return Script(
+        tema=tema.strip() or titulo_geral,
+        titulo=titulo_geral,
+        gancho=cenas[0].narracao,
+        cta=cenas[-1].narracao,
+        cenas=cenas,
+        palavras_chave=extrair_palavras_chave(" ".join(c.narracao for c in cenas), 8),
+        origem="roteiro_detalhado",
+        custo=0.0,
+    )

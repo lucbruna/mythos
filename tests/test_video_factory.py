@@ -252,3 +252,113 @@ def test_render_async_e_consulta_tarefa(tmp_path: Path):
             assert resultado["resultado"]["render"]["provider"] == "comfyui+wan2.1"
             assert mock_render.call_args.args[1].modo_visual == "wan"
             assert mock_render.call_args.args[1].estilo_visual == "historia_antiga"
+
+
+ROTEIRO_PERSAS = '''HOOK [0-30s]
+
+01 Narração: "Os persas criaram o maior império que o mundo já tinha visto, governando milhões de pessoas da Índia ao Egito com estradas, correios e tolerância religiosa." | Persian empire map India Egypt, whip pan zoom
+
+02 Narração: "Seu rei era chamado Rei dos Reis, sentava em trono de ouro e comandava exércitos tão grandes que gregos diziam que suas flechas cobriam o sol." | King of Kings golden throne arrows sun, extreme close-up
+
+ATO 1 - CIRO [30s-2:30]
+
+03 Narração: "Depois marchou contra Babilônia, maior cidade do mundo, e entrou quase sem batalha após desviar rio Eufrates." | Cyrus diverting Euphrates Babylon entry, drone FPV dive
+'''
+
+
+def test_importar_roteiro_detalhado_hook_ato():
+    from core.video_factory.lingua import importar_roteiro_detalhado
+
+    roteiro = importar_roteiro_detalhado(ROTEIRO_PERSAS, "Império Persa")
+    assert len(roteiro.cenas) == 3
+    assert roteiro.cenas[0].visual == "Persian empire map India Egypt, whip pan zoom"
+    assert "Rei dos Reis" in roteiro.cenas[1].narracao
+    assert "drone FPV dive" in roteiro.cenas[2].visual
+    assert "HOOK" in roteiro.cenas[0].titulo
+    assert "ATO 1" in roteiro.cenas[2].titulo
+    assert roteiro.origem == "roteiro_detalhado"
+    try:
+        importar_roteiro_detalhado("texto sem formato de cena", "tema")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Deveria rejeitar roteiro sem cenas")
+
+
+def test_prompt_3d_ultra_com_direcao_e_camera():
+    from core.video_factory.providers import (
+        ESTILOS_VISUAIS, NOME_PRESETS, prompt_animacao_cena, prompt_cinematografico,
+    )
+
+    assert "Unreal Engine 5" in ESTILOS_VISUAIS["3d_ultra"]
+    assert "volumetric fog" in ESTILOS_VISUAIS["3d_ultra"]
+    assert {"3d_ultra", "quadrinho", "animacao_3d", "historia_antiga"} <= set(NOME_PRESETS)
+    prompt = prompt_cinematografico(
+        "Ciro desvia o Eufrates", "Império Persa", "3d_ultra",
+        "Cyrus diverting Euphrates Babylon entry, drone FPV dive",
+    )
+    assert "Cyrus diverting Euphrates Babylon entry" in prompt
+    assert "Unreal Engine 5" in prompt
+    assert "drone FPV dive shot" in prompt
+    assert "no text" in prompt
+    motion = prompt_animacao_cena(
+        "Ciro desvia o Eufrates", "Império Persa", "3d_ultra",
+        "Cyrus diverting Euphrates Babylon entry, drone FPV dive",
+    )
+    assert "volumetric fog drifting" in motion
+    assert "consistent subject" in motion
+
+
+def test_api_importar_roteiro_e_reparar_visual(tmp_path: Path):
+    from fastapi.testclient import TestClient
+    from web.app import app
+
+    with patch("core.video_factory.engine.OUTPUT_DIR", tmp_path), \
+         patch("web.video_factory_api.OUTPUT_DIR", tmp_path):
+        client = TestClient(app)
+        imported = client.post("/api/video-factory/importar-roteiro", json={
+            "texto": ROTEIRO_PERSAS, "tema": "Império Persa",
+        })
+        assert imported.status_code == 200
+        assert len(imported.json()["cenas"]) == 3
+        criado = client.post("/api/video-factory/jobs", json={
+            "tema": "", "formato": "9:16", "usar_llm": False,
+            "roteiro_detalhado": ROTEIRO_PERSAS,
+        })
+        assert criado.status_code == 200
+        job_id = criado.json()["job_id"]
+        reparo = client.post(f"/api/video-factory/jobs/{job_id}/repair", json={
+            "indice": 0, "nova_narracao": "Narração revisada",
+            "nova_visual": "Persian empire map, whip pan zoom, golden hour",
+        })
+        assert reparo.status_code == 200
+        assert reparo.json()["roteiro"]["cenas"][0]["visual"].endswith("golden hour")
+
+
+def test_modo_wan_sem_fallback_para_slides(tmp_path: Path):
+    from unittest.mock import patch
+
+    import pytest
+
+    from core.video_factory.models import Script, Scene, TasteProfile, VideoFactoryError
+    from core.video_factory.render import renderizar_storyboard
+
+    roteiro = Script(
+        tema="Império Persa", titulo="Ciro", gancho="Ciro", cta="Fim",
+        cenas=[Scene(indice=0, titulo="Cena 1", narracao="Ciro entra em Babilônia",
+                     visual="Cyrus diverting Euphrates, drone FPV dive", keyword="Ciro",
+                     gancho="", inicio_palavra=0, fim_palavra=4)],
+        palavras_chave=["Ciro", "Babilônia"], custo=0.0,
+    )
+    taste = TasteProfile.from_dict({
+        "estilo_visual": "3d_ultra", "modo_visual": "wan", "usar_comfyui": True, "formato": "9:16",
+    })
+    with patch("core.video_factory.render.detectar_providers", return_value={
+        "comfyui": {"running": True, "checkpoints": ["sd15.safetensors"]},
+        "wangp": {"ready": True},
+    }), patch("core.video_factory.render.caminho_saida", return_value=tmp_path), \
+         patch("core.video_factory.render.gerar_imagem_comfyui", return_value={
+        "ok": False, "erro": "ComfyUI offline",
+    }), patch("core.video_factory.render.sintetizar_voz", return_value=False):
+        with pytest.raises(VideoFactoryError, match="sem fallback para slides"):
+            renderizar_storyboard(roteiro, taste, "vf-teste", com_voz=False, com_musica=False)

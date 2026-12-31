@@ -18,12 +18,13 @@ router = APIRouter(prefix="/api/video-factory", tags=["video-factory"])
 class JobCreate(BaseModel):
     """Payload de criação de produção."""
 
-    tema: str = Field(min_length=1, max_length=400)
+    tema: str = Field(default="", max_length=400)
     formato: str = "9:16"
     usar_llm: bool = True
     com_voz: bool = True
     com_musica: bool = True
     estilo_faceless: str = ""
+    roteiro_detalhado: str = ""
 
 
 class RenderRequest(BaseModel):
@@ -42,6 +43,7 @@ class RepairRequest(BaseModel):
     indice: int = Field(ge=0)
     nova_narracao: str = Field(min_length=1, max_length=1000)
     novo_titulo: str = ""
+    nova_visual: str = ""
 
 
 class VariantsRequest(BaseModel):
@@ -105,6 +107,7 @@ def criar_job(payload: JobCreate) -> dict[str, Any]:
         payload.com_voz,
         payload.com_musica,
         payload.estilo_faceless,
+        payload.roteiro_detalhado,
     )
 
 
@@ -170,7 +173,8 @@ def estado_tarefa(job_id: str) -> dict[str, Any]:
 def reparar(job_id: str, payload: RepairRequest) -> dict[str, Any]:
     """Repara uma cena específica."""
     return _proteger(
-        video_factory.reparar_cena, job_id, payload.indice, payload.nova_narracao, payload.novo_titulo
+        video_factory.reparar_cena,
+        job_id, payload.indice, payload.nova_narracao, payload.novo_titulo, payload.nova_visual,
     )
 
 
@@ -197,6 +201,20 @@ def obter_media(job_id: str) -> FileResponse:
         if caminho.exists():
             return FileResponse(str(caminho), media_type="video/mp4", filename=f"{job_id}.mp4")
     raise HTTPException(status_code=404, detail="Vídeo renderizado não encontrado")
+
+
+@router.post("/importar-roteiro")
+def importar_roteiro(payload: dict[str, Any]) -> dict[str, Any]:
+    """Converte roteiro detalhado HOOK/ATO em cenas revisáveis com direção visual."""
+    from core.video_factory.lingua import importar_roteiro_detalhado
+
+    try:
+        roteiro = importar_roteiro_detalhado(
+            str(payload.get("texto", "")), str(payload.get("tema", ""))
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return roteiro.to_dict()
 
 
 @router.post("/analyze")

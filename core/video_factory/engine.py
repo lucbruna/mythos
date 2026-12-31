@@ -20,6 +20,7 @@ from core.video_factory.lingua import (
     gerar_postpack,
     gerar_roteiro,
     gerar_variantes,
+    importar_roteiro_detalhado,
     pontuar_gancho,
     pontuar_momento,
 )
@@ -110,7 +111,7 @@ class VideoFactory:
             logger.warning("Providers indisponíveis: %s", exc)
         return {
             "ativo": True,
-            "versao": "1.2.0",
+            "versao": "1.3.0",
             "ffmpeg": shutil.which("ffmpeg") is not None,
             "edge_tts": importlib.util.find_spec("edge_tts") is not None,
             "kit_mythos": kit.exists(),
@@ -141,14 +142,20 @@ class VideoFactory:
         com_voz: bool = True,
         com_musica: bool = True,
         estilo_faceless: str = "",
+        roteiro_detalhado: str = "",
     ) -> dict[str, Any]:
         """Cria roteiro para revisão antes de gastar recursos de renderização."""
-        if not tema.strip():
+        if not tema.strip() and not roteiro_detalhado.strip():
             raise VideoFactoryError("Tema obrigatório")
         job_id = f"vf-{uuid.uuid4().hex[:10]}"
-        job = JobRecord(job_id=job_id, tema=tema.strip(), formato=formato, estado="aguardando_revisao")
+        job = JobRecord(job_id=job_id, tema=tema.strip() or "Roteiro detalhado", formato=formato, estado="aguardando_revisao")
         taste = TasteProfile.from_dict({**self._taste.to_dict(), "formato": formato})
-        if estilo_faceless:
+        if roteiro_detalhado.strip():
+            try:
+                roteiro = importar_roteiro_detalhado(roteiro_detalhado, tema)
+            except ValueError as exc:
+                raise VideoFactoryError(str(exc)) from exc
+        elif estilo_faceless:
             gancho = pontuar_gancho(f"Ninguém te contou isso sobre {tema}")
             roteiro = roteiro_faceless(tema, estilo_faceless, gancho["texto"], "Comenta e segue o MYTHOS.")
         else:
@@ -267,7 +274,9 @@ class VideoFactory:
         with self._lock:
             return dict(self._tarefas.get(job_id, {"estado": "inexistente", "etapa": "", "resultado": None, "erro": ""}))
 
-    def reparar_cena(self, job_id: str, indice: int, nova_narracao: str, novo_titulo: str = "") -> dict[str, Any]:
+    def reparar_cena(
+        self, job_id: str, indice: int, nova_narracao: str, novo_titulo: str = "", nova_visual: str = ""
+    ) -> dict[str, Any]:
         """Repara uma cena específica sem refazer o roteiro inteiro."""
         job = self._obter_job(job_id)
         if not job.roteiro or not (0 <= indice < len(job.roteiro["cenas"])):
@@ -276,6 +285,8 @@ class VideoFactory:
         cena["narracao"] = nova_narracao or cena["narracao"]
         if novo_titulo:
             cena["titulo"] = novo_titulo
+        if nova_visual:
+            cena["visual"] = nova_visual
         cena["reparo"] = _agora()
         job.estado = "aguardando_revisao"
         self._persistir()
