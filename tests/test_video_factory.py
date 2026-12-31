@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -191,3 +192,63 @@ def test_api_video_factory_endpoints(tmp_path: Path):
         faceless = client.post("/api/video-factory/faceless", json={"tema": "História", "formato": "story"})
         assert faceless.status_code == 200
         assert len(faceless.json()["roteiro"]["cenas"]) >= 4
+
+
+def test_presets_visuais_e_prompt_animacao():
+    from core.video_factory.providers import ESTILOS_MOTION, presets_visuais, prompt_animacao_cena
+
+    presets = {p["id"] for p in presets_visuais()}
+    assert {"cinematic", "historia_antiga", "animacao", "biblico"} <= presets
+    prompt = prompt_animacao_cena("Um escriba abre um pergaminho", "história antiga", "historia_antiga")
+    assert "escriba" in prompt.lower()
+    assert ESTILOS_MOTION["historia_antiga"].split(",")[0] in prompt
+
+
+def test_status_expõe_providers_e_modos():
+    from fastapi.testclient import TestClient
+    from web.app import app
+
+    with TestClient(app) as client:
+        data = client.get("/api/video-factory/status").json()
+        assert "wan" in data["modos_visuais"]
+        assert data["presets_visuais"]
+        assert "comfyui" in data["providers"] and "wangp" in data["providers"]
+
+
+def test_render_async_e_consulta_tarefa(tmp_path: Path):
+    from unittest.mock import patch
+
+    from fastapi.testclient import TestClient
+    from web.app import app
+
+    with patch("core.video_factory.engine.OUTPUT_DIR", tmp_path), \
+         patch("web.video_factory_api.OUTPUT_DIR", tmp_path):
+        client = TestClient(app)
+        criado = client.post("/api/video-factory/jobs", json={
+            "tema": "A queda de uma civilização antiga", "formato": "9:16", "usar_llm": False,
+        })
+        job_id = criado.json()["job_id"]
+        fake_video = tmp_path / job_id / f"{job_id}.mp4"
+        fake_video.parent.mkdir(parents=True, exist_ok=True)
+        fake_video.write_bytes(b"fake-mp4")
+
+        with patch("core.video_factory.engine.renderizar_storyboard", return_value={
+            "video": str(fake_video), "slides": [], "trilha": "", "voz": "",
+            "formato": "9:16", "cenas": 1, "provider": "comfyui+wan2.1",
+        }) as mock_render, patch("core.video_factory.engine.pontuar_qualidade", return_value={"ok": True, "bytes": 9}):
+            started = client.post(f"/api/video-factory/jobs/{job_id}/render-async", json={
+                "com_voz": False, "modo_visual": "wan", "estilo_visual": "historia_antiga",
+            })
+            assert started.status_code == 200
+            assert started.json()["estado"] == "renderizando"
+            resultado = None
+            for _ in range(50):
+                st = client.get(f"/api/video-factory/tasks/{job_id}").json()
+                if st["estado"] in ("concluido", "falhou"):
+                    resultado = st
+                    break
+                time.sleep(0.1)
+            assert resultado is not None and resultado["estado"] == "concluido", resultado
+            assert resultado["resultado"]["render"]["provider"] == "comfyui+wan2.1"
+            assert mock_render.call_args.args[1].modo_visual == "wan"
+            assert mock_render.call_args.args[1].estilo_visual == "historia_antiga"

@@ -9,7 +9,20 @@ interface Scene { indice: number; titulo: string; narracao: string; visual: stri
 interface ScriptData { tema: string; titulo: string; gancho: string; cta: string; cenas: Scene[]; palavras_chave: string[] }
 interface Postpack { plataformas: Record<string, string>; seo: { titulo: string; descricao: string; tags: string[]; capitulos: string[] }; hashtags: string[] }
 interface Job { job_id: string; estado: string; etapa?: string; tema?: string; roteiro?: ScriptData; gancho_score?: number; postpack?: Postpack; opcoes?: Record<string, boolean> }
-interface Status { ffmpeg: boolean; edge_tts: boolean; kit_mythos: boolean; formatos: string[]; proporcoes: string[]; jobs: number }
+interface Status {
+  ffmpeg: boolean; edge_tts: boolean; kit_mythos: boolean; formatos: string[]; proporcoes: string[]; jobs: number
+  modos_visuais?: string[]
+  presets_visuais?: { id: string; nome: string; prompt: string }[]
+  taste?: Record<string, string>
+  providers?: { comfyui?: { running: boolean; checkpoints: string[] }; wangp?: { ready: boolean; wan_models: string[] } }
+}
+
+const MODOS = [
+  { id: 'auto', label: 'Auto (IA rápida)', hint: 'ComfyUI + Ken Burns quando disponível' },
+  { id: 'comfyui', label: 'Imagens IA + Motion', hint: 'Cena a cena no ComfyUI' },
+  { id: 'wan', label: 'Wan 2.1 Vídeo IA', hint: 'ComfyUI → Wan 2.1 img2vid (lento, alta qualidade)' },
+  { id: 'slides', label: 'Slides + Motion', hint: 'Sem GPU de difusão' },
+]
 
 const FORMATS = ['9:16', '16:9', '1:1'] as const
 const FACELESS = ['story', 'top-n', 'rapid-facts', 'quiz', 'would-you-rather', 'text-story', 'quote']
@@ -46,6 +59,9 @@ export function VideoFactory({ addToast }: { addToast: (type: Toast['type'], mes
   const [comVoz, setComVoz] = useState(true)
   const [comMusica, setComMusica] = useState(true)
   const [usarLlm, setUsarLlm] = useState(false)
+  const [modoVisual, setModoVisual] = useState('auto')
+  const [estiloVisual, setEstiloVisual] = useState('cinematic')
+  const [progress, setProgress] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [job, setJob] = useState<Job | null>(null)
   const [render, setRender] = useState<Record<string, any> | null>(null)
@@ -58,6 +74,8 @@ export function VideoFactory({ addToast }: { addToast: (type: Toast['type'], mes
     try {
       const [s, j] = await Promise.all([api<Status>('/api/video-factory/status'), api<Job[]>('/api/video-factory/jobs?limite=8')])
       setStatus(s); setJobs(j)
+      if (s.taste?.modo_visual) setModoVisual(s.taste.modo_visual)
+      if (s.taste?.estilo_visual) setEstiloVisual(s.taste.estilo_visual)
     } catch (e) { /* silent */ }
   }, [])
   useEffect(() => { refresh() }, [refresh])
@@ -79,16 +97,29 @@ export function VideoFactory({ addToast }: { addToast: (type: Toast['type'], mes
 
   const renderizar = async () => {
     if (!job) return
-    setBusy('render')
+    setBusy('render'); setProgress('Iniciando renderização...')
     try {
-      const data = await api<any>(`/api/video-factory/jobs/${job.job_id}/render`, {
-        method: 'POST', body: JSON.stringify({ roteiro_override: job.roteiro, com_voz: comVoz, com_musica: comMusica }),
+      await api<any>(`/api/video-factory/jobs/${job.job_id}/render-async`, {
+        method: 'POST', body: JSON.stringify({
+          roteiro_override: job.roteiro, com_voz: comVoz, com_musica: comMusica,
+          modo_visual: modoVisual, estilo_visual: estiloVisual,
+        }),
       })
+      const limite = Date.now() + 90 * 60 * 1000
+      let data: any = null
+      while (Date.now() < limite) {
+        await new Promise((r) => setTimeout(r, 4000))
+        const st = await api<any>(`/api/video-factory/tasks/${job.job_id}`)
+        setProgress(st.etapa || st.estado)
+        if (st.estado === 'concluido') { data = st.resultado; break }
+        if (st.estado === 'falhou') throw new Error(st.erro || 'Falha na renderização')
+      }
+      if (!data) throw new Error('Timeout aguardando renderização')
       setRender(data); setJob((j) => j ? { ...j, estado: data.estado, postpack: data.postpack } : j)
-      addToast('success', `Vídeo renderizado (${data.qualidade?.duracao_s || '?'}s)`)
+      addToast('success', `Vídeo renderizado (${data.qualidade?.duracao_s || '?'}s • ${data.render?.provider || 'local'})`)
       refresh()
     } catch (e) { addToast('error', String(e instanceof Error ? e.message : e)) }
-    finally { setBusy(null) }
+    finally { setBusy(null); setProgress('') }
   }
 
   const reparar = async (indice: number, nova_narracao: string, novo_titulo: string) => {
@@ -163,6 +194,8 @@ export function VideoFactory({ addToast }: { addToast: (type: Toast['type'], mes
           <span className={`px-2 py-1 rounded border ${status?.ffmpeg ? 'border-emerald-500/30 text-emerald-300 bg-emerald-500/10' : 'border-rose-500/30 text-rose-300 bg-rose-500/10'}`}>ffmpeg {status?.ffmpeg ? 'ok' : 'off'}</span>
           <span className={`px-2 py-1 rounded border ${status?.edge_tts ? 'border-emerald-500/30 text-emerald-300 bg-emerald-500/10' : 'border-amber-500/30 text-amber-300 bg-amber-500/10'}`}>Edge TTS</span>
           <span className="px-2 py-1 rounded border border-white/10 text-slate-400">Kit {status?.kit_mythos ? 'ok' : '—'}</span>
+          <span className={`px-2 py-1 rounded border ${status?.providers?.comfyui?.running ? 'border-fuchsia-500/30 text-fuchsia-300 bg-fuchsia-500/10' : 'border-white/10 text-slate-500'}`}>ComfyUI {status?.providers?.comfyui?.running ? 'on' : 'off'}</span>
+          <span className={`px-2 py-1 rounded border ${status?.providers?.wangp?.ready ? 'border-cyan-500/30 text-cyan-300 bg-cyan-500/10' : 'border-white/10 text-slate-500'}`}>Wan 2.1 {status?.providers?.wangp?.ready ? 'pronto' : 'off'}</span>
           <button onClick={refresh} className="p-1.5 rounded hover:bg-white/10 text-slate-400"><RefreshCw className="w-3.5 h-3.5" /></button>
         </div>
       </div>
@@ -194,6 +227,26 @@ export function VideoFactory({ addToast }: { addToast: (type: Toast['type'], mes
               <label className="flex items-center gap-2 text-slate-300"><input type="checkbox" checked={comMusica} onChange={(e) => setComMusica(e.target.checked)} />Trilha Kit Mythos</label>
               <label className="flex items-center gap-2 text-slate-300"><input type="checkbox" checked={usarLlm} onChange={(e) => setUsarLlm(e.target.checked)} />Roteiro por IA grátis</label>
               <div className="text-slate-500">voz: pt-BR-AntonioNeural</div>
+            </div>
+            <div>
+              <div className="text-[11px] text-slate-400 mb-1.5">Motor de vídeo (ComfyUI + Wan 2.1)</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {MODOS.map((m) => (
+                  <button key={m.id} title={m.hint} onClick={() => setModoVisual(m.id)}
+                    className={`px-2 py-1.5 rounded-md text-[10px] text-left border ${modoVisual === m.id ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40' : 'border-white/10 text-slate-400 hover:text-white'}`}>
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] text-slate-400 mb-1.5">Estilo visual / prompt</div>
+              <select value={estiloVisual} onChange={(e) => setEstiloVisual(e.target.value)}
+                className="w-full bg-black/30 border border-white/10 rounded-lg px-2 py-1.5 text-xs text-slate-200 outline-none">
+                {(status?.presets_visuais || []).map((p) => (
+                  <option key={p.id} value={p.id}>{p.nome}</option>
+                ))}
+              </select>
             </div>
             <button onClick={criar} disabled={!!busy}
               className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-gradient-to-r from-fuchsia-600/80 to-cyan-600/70 text-white text-sm font-medium hover:from-fuchsia-500 hover:to-cyan-500 disabled:opacity-50">
@@ -248,6 +301,12 @@ export function VideoFactory({ addToast }: { addToast: (type: Toast['type'], mes
                 </button>
               </div>
             </div>
+
+            {busy === 'render' && (
+              <div className="flex items-center gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-200">
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" /> {progress || 'Renderizando...'}
+              </div>
+            )}
 
             {!job && <div className="py-16 text-center text-slate-500 text-sm">Crie um roteiro para abrir o portão de revisão.</div>}
 

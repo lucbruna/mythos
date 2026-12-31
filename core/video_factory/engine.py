@@ -7,6 +7,7 @@ import json
 import logging
 import shutil
 import subprocess
+import threading
 import uuid
 import zipfile
 from datetime import datetime, timezone
@@ -56,6 +57,8 @@ class VideoFactory:
         self._jobs_path = OUTPUT_DIR / "jobs.json"
         self._taste = self._carregar_taste()
         self._jobs: dict[str, JobRecord] = self._carregar_jobs()
+        self._tarefas: dict[str, dict[str, Any]] = {}
+        self._lock = threading.Lock()
 
     def _carregar_taste(self) -> TasteProfile:
         """Carrega perfil de edição persistido."""
@@ -98,19 +101,23 @@ class VideoFactory:
         """Informa capacidades locais e catálogos disponíveis."""
         kit = OUTPUT_DIR.parent.parent / "clones" / "volktra-editor" / "premium"
         providers = {}
+        presets: list[dict[str, str]] = []
         try:
-            from core.video_factory.providers import detectar_providers
+            from core.video_factory.providers import detectar_providers, presets_visuais
             providers = detectar_providers()
-        except Exception:
-            providers = {}
+            presets = presets_visuais()
+        except (ImportError, OSError, ValueError) as exc:
+            logger.warning("Providers indisponíveis: %s", exc)
         return {
             "ativo": True,
-            "versao": "1.1.0",
+            "versao": "1.2.0",
             "ffmpeg": shutil.which("ffmpeg") is not None,
             "edge_tts": importlib.util.find_spec("edge_tts") is not None,
             "kit_mythos": kit.exists(),
             "formatos": list(FORMATOS_FACELESS),
             "proporcoes": ["9:16", "16:9", "1:1"],
+            "modos_visuais": ["auto", "comfyui", "wan", "slides"],
+            "presets_visuais": presets,
             "taste": self._taste.to_dict(),
             "jobs": len(self._jobs),
             "providers": providers,
@@ -164,6 +171,7 @@ class VideoFactory:
         roteiro_override: dict[str, Any] | None = None,
         com_voz: bool = True,
         com_musica: bool = True,
+        progresso: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         """Aprova roteiro (ou revisão editada) e renderiza MP4 + legendas."""
         job = self._obter_job(job_id)
@@ -185,7 +193,7 @@ class VideoFactory:
         job.etapa = "ffmpeg"
         self._persistir()
         try:
-            render = renderizar_storyboard(roteiro, taste, job_id, com_voz, com_musica)
+            render = renderizar_storyboard(roteiro, taste, job_id, com_voz, com_musica, progresso)
             legendas = gerar_legendas(cenas, taste)
             palavras = timeline_palavras(cenas)
             cortes = plano_cortes(palavras, taste)
@@ -218,6 +226,46 @@ class VideoFactory:
             job.atualizado_em = _agora()
             self._persistir()
             raise VideoFactoryError(f"Renderização falhou: {exc}") from exc
+
+    def renderizar_async(
+        self,
+        job_id: str,
+        roteiro_override: dict[str, Any] | None = None,
+        com_voz: bool = True,
+        com_musica: bool = True,
+    ) -> dict[str, Any]:
+        """Inicia renderização pesada (Wan 2.1/ComfyUI) em thread com progresso consultável."""
+        self._obter_job(job_id)
+        with self._lock:
+            atual = self._tarefas.get(job_id, {})
+            if atual.get("estado") == "renderizando":
+                return atual
+            tarefa = {"estado": "renderizando", "etapa": "iniciando", "resultado": None, "erro": ""}
+            self._tarefas[job_id] = tarefa
+
+        def _executar() -> None:
+            def _progresso(msg: str) -> None:
+                with self._lock:
+                    self._tarefas[job_id]["etapa"] = msg
+            try:
+                resultado = self.aprovar_e_renderizar(
+                    job_id, roteiro_override, com_voz, com_musica, _progresso
+                )
+                with self._lock:
+                    self._tarefas[job_id].update({
+                        "estado": "concluido", "etapa": "finalizado", "resultado": resultado,
+                    })
+            except (VideoFactoryError, OSError, subprocess.SubprocessError, ValueError) as exc:
+                with self._lock:
+                    self._tarefas[job_id].update({"estado": "falhou", "erro": str(exc)})
+
+        threading.Thread(target=_executar, name=f"vf-render-{job_id}", daemon=True).start()
+        return dict(tarefa)
+
+    def estado_tarefa(self, job_id: str) -> dict[str, Any]:
+        """Retorna progresso/resultado de uma renderização assíncrona."""
+        with self._lock:
+            return dict(self._tarefas.get(job_id, {"estado": "inexistente", "etapa": "", "resultado": None, "erro": ""}))
 
     def reparar_cena(self, job_id: str, indice: int, nova_narracao: str, novo_titulo: str = "") -> dict[str, Any]:
         """Repara uma cena específica sem refazer o roteiro inteiro."""

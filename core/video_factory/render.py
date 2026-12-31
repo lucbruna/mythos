@@ -7,13 +7,19 @@ import logging
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from PIL import Image, ImageDraw, ImageFont
 
 from core.video_factory.lingua import FORMATOS_FACELESS, extrair_palavras_chave, pontuar_gancho
 from core.video_factory.models import Scene, Script, TasteProfile, VideoFactoryError
-from core.video_factory.providers import detectar_providers, gerar_imagem_comfyui, prompt_cinematografico
+from core.video_factory.providers import (
+    detectar_providers,
+    gerar_clipe_wangp,
+    gerar_imagem_comfyui,
+    prompt_animacao_cena,
+    prompt_cinematografico,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +235,44 @@ def _ffmpeg_clipe(
     subprocess.run(comando, check=True, capture_output=True, timeout=300)
 
 
+def _ffmpeg_video_clipe(
+    video_entrada: Path,
+    audio: Path | None,
+    duracao: float,
+    destino: Path,
+    formato: str = "9:16",
+    legenda_ass: Path | None = None,
+) -> None:
+    """Adapta um clipe gerado por Wan 2.1 ao formato final com áudio e legenda."""
+    w, h = RESOLUCOES.get(formato, (1080, 1920))
+    filtros = [
+        f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h}",
+        "fps=24",
+        "eq=contrast=1.04:saturation=1.08",
+        "format=yuv420p",
+    ]
+    vf = ",".join(filtros)
+    if legenda_ass and legenda_ass.exists():
+        ass_path = str(legenda_ass).replace("\\", "/").replace(":", "\\:")
+        vf = vf + f",ass='{ass_path}'"
+    comando = [
+        "ffmpeg", "-y", "-loglevel", "error",
+        "-stream_loop", "-1", "-i", str(video_entrada),
+    ]
+    if audio is not None:
+        comando += ["-i", str(audio)]
+    comando += [
+        "-vf", vf, "-t", f"{duracao:.2f}",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-r", "24",
+    ]
+    if audio is not None:
+        comando += ["-c:a", "aac", "-b:a", "128k", "-shortest"]
+    else:
+        comando += ["-an"]
+    comando.append(str(destino))
+    subprocess.run(comando, check=True, capture_output=True, timeout=300)
+
+
 def _concatenar(clipes: list[Path], destino: Path) -> None:
     """Concatena clipes com o demuxer concat do ffmpeg."""
     lista = destino.parent / "concat.txt"
@@ -274,24 +318,42 @@ def renderizar_storyboard(
     job_id: str,
     com_voz: bool = True,
     com_musica: bool = True,
+    progresso: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Renderiza MP4 local completo (motion + voz + trilha) a partir do roteiro."""
+    """Renderiza MP4 local completo integrando ComfyUI → Wan 2.1 → ffmpeg."""
     if not shutil.which("ffmpeg"):
         raise VideoFactoryError("ffmpeg não encontrado no PATH")
     pasta = caminho_saida(job_id)
     clipes: list[Path] = []
     slides: list[str] = []
     imagens_ia: list[dict[str, Any]] = []
+    clipes_wan: list[dict[str, Any]] = []
     prov = detectar_providers()
-    usar_comfy = taste.usar_comfyui and prov["comfyui"]["running"] and bool(prov["comfyui"]["checkpoints"])
+    modo = getattr(taste, "modo_visual", "auto")
+    estilo = getattr(taste, "estilo_visual", "cinematic")
+    usar_comfy = (
+        modo in ("auto", "comfyui", "wan")
+        and taste.usar_comfyui
+        and prov["comfyui"]["running"]
+        and bool(prov["comfyui"]["checkpoints"])
+    )
+    usar_wan = modo == "wan" and prov["wangp"]["ready"]
+    total = len(roteiro.cenas)
     for idx, cena in enumerate(roteiro.cenas):
-        slide = renderizar_slide(cena, idx, len(roteiro.cenas), taste, pasta / f"slide-{idx + 1:02d}.png")
+        etapa = f"Cena {idx + 1}/{total}: preparando visual"
+        if progresso:
+            progresso(etapa)
+        slide = renderizar_slide(cena, idx, total, taste, pasta / f"slide-{idx + 1:02d}.png")
         slides.append(str(slide))
         visual = slide
         if usar_comfy:
             destino_img = pasta / f"ia-{idx + 1:02d}.png"
-            prompt = prompt_cinematografico(cena.narracao or cena.visual, roteiro.tema, getattr(taste, "estilo_visual", "cinematic"))
-            res = gerar_imagem_comfyui(prompt, destino_img, width=768, height=1344 if taste.formato == "9:16" else 1024)
+            prompt = prompt_cinematografico(cena.narracao or cena.visual, roteiro.tema, estilo)
+            res = gerar_imagem_comfyui(
+                prompt, destino_img,
+                width=768 if taste.formato == "9:16" else 1024,
+                height=1344 if taste.formato == "9:16" else 768,
+            )
             imagens_ia.append(res)
             if res.get("ok") and destino_img.exists():
                 visual = destino_img
@@ -303,7 +365,20 @@ def renderizar_storyboard(
                 audio = candidato
                 duracao = _duracao_arquivo(candidato) or duracao
         clipe = pasta / f"clipe-{idx + 1:02d}.mp4"
-        _ffmpeg_clipe(visual, audio, duracao, clipe, formato=taste.formato, cena_indice=idx)
+        video_wan: Path | None = None
+        if usar_wan:
+            if progresso:
+                progresso(f"Cena {idx + 1}/{total}: Wan 2.1 animando (pode levar minutos)")
+            destino_wan = pasta / f"wan-{idx + 1:02d}.mp4"
+            motion_prompt = prompt_animacao_cena(cena.narracao or cena.visual, roteiro.tema, estilo)
+            res_wan = gerar_clipe_wangp(motion_prompt, visual, destino_wan)
+            clipes_wan.append(res_wan)
+            if res_wan.get("ok") and destino_wan.exists():
+                video_wan = destino_wan
+        if video_wan is not None:
+            _ffmpeg_video_clipe(video_wan, audio, duracao, clipe, formato=taste.formato)
+        else:
+            _ffmpeg_clipe(visual, audio, duracao, clipe, formato=taste.formato, cena_indice=idx)
         clipes.append(clipe)
     bruto = pasta / "bruto.mp4"
     _concatenar(clipes, bruto)
@@ -317,16 +392,24 @@ def renderizar_storyboard(
             if _mixar_musica(final, trilha, taste.musica_volume, mixado):
                 final = mixado
                 trilha_usada = trilha.name
+    provider = "slides-locais"
+    if usar_wan and any(c.get("ok") for c in clipes_wan):
+        provider = "comfyui+wan2.1" if usar_comfy else "wan2.1"
+    elif usar_comfy and any(c.get("ok") for c in imagens_ia):
+        provider = "comfyui+kenburns"
     return {
         "video": str(final),
         "slides": slides,
         "trilha": trilha_usada,
         "voz": taste.voz if com_voz else "",
         "formato": taste.formato,
-        "cenas": len(roteiro.cenas),
-        "motion": "kenburns-zoompan",
+        "cenas": total,
+        "motion": "wan2.1-img2vid" if provider.endswith("wan2.1") else "kenburns-zoompan",
         "imagens_ia": imagens_ia,
-        "provider": "comfyui" if usar_comfy else "slides-locais",
+        "clipes_wan": clipes_wan,
+        "provider": provider,
+        "estilo_visual": estilo,
+        "modo_visual": modo,
     }
 
 

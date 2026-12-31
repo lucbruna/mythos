@@ -34,6 +34,7 @@ class TasteProfile:
     paleta: str = "mythos-neon"
     estilo_visual: str = "cinematic"
     usar_comfyui: bool = True
+    modo_visual: str = "auto"
 
     def to_dict(self) -> dict[str, Any]:
         """Serializa o perfil."""

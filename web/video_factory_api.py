@@ -32,6 +32,8 @@ class RenderRequest(BaseModel):
     roteiro_override: dict[str, Any] | None = None
     com_voz: bool = True
     com_musica: bool = True
+    modo_visual: str = ""
+    estilo_visual: str = ""
 
 
 class RepairRequest(BaseModel):
@@ -121,9 +123,21 @@ def obter_job(job_id: str) -> dict[str, Any]:
     return jobs[job_id]
 
 
+def _aplicar_opcoes_visuais(payload: RenderRequest) -> None:
+    """Aplica modo/estilo visual solicitados ao perfil persistido."""
+    ajuste = {}
+    if payload.modo_visual:
+        ajuste["modo_visual"] = payload.modo_visual
+    if payload.estilo_visual:
+        ajuste["estilo_visual"] = payload.estilo_visual
+    if ajuste:
+        video_factory.atualizar_taste(ajuste)
+
+
 @router.post("/jobs/{job_id}/render")
 def renderizar(job_id: str, payload: RenderRequest) -> dict[str, Any]:
     """Aprova e renderiza MP4, legendas, cortes e pacote."""
+    _aplicar_opcoes_visuais(payload)
     return _proteger(
         video_factory.aprovar_e_renderizar,
         job_id,
@@ -131,6 +145,25 @@ def renderizar(job_id: str, payload: RenderRequest) -> dict[str, Any]:
         payload.com_voz,
         payload.com_musica,
     )
+
+
+@router.post("/jobs/{job_id}/render-async")
+def renderizar_async(job_id: str, payload: RenderRequest) -> dict[str, Any]:
+    """Inicia renderização longa (Wan 2.1 / ComfyUI) sem bloquear o HTTP."""
+    _aplicar_opcoes_visuais(payload)
+    return _proteger(
+        video_factory.renderizar_async,
+        job_id,
+        payload.roteiro_override,
+        payload.com_voz,
+        payload.com_musica,
+    )
+
+
+@router.get("/tasks/{job_id}")
+def estado_tarefa(job_id: str) -> dict[str, Any]:
+    """Consulta progresso e resultado de renderização assíncrona."""
+    return video_factory.estado_tarefa(job_id)
 
 
 @router.post("/jobs/{job_id}/repair")
